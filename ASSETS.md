@@ -1,0 +1,15 @@
+# Third-party code and assets
+
+| What | Where | License | Notice |
+| --- | --- | --- | --- |
+| rayui, Gizlet's declarative UI for Rust and raylib | `Cargo.toml` dependency | MIT, Copyright (c) 2026 gizlet | `licenses/rayui-MIT.txt` in each package |
+| gizlet/device-input, through rayui: keyboard and controller mapping | dependency of rayui | MIT | shipped with rayui |
+| Inter | bundled by rayui | SIL Open Font License 1.1 | `licenses/Inter-OFL.txt` |
+| Space Grotesk | bundled by rayui | SIL Open Font License 1.1 | `licenses/SpaceGrotesk-OFL.txt` |
+| Droid Sans Fallback | bundled by rayui | Apache License 2.0 | `licenses/DroidSansFallback-LICENSE.txt` |
+| Gizlet Sans | supplied by Gizlet OS at run time, not shipped | — | — |
+| `scripts/pack.py`, `scripts/zig-cc`, the `package.sh` device path | adapted from gizlet/overeaten | MIT, Copyright (c) 2026 gizlet | this table |
+| `store/icon.png`, `store/cover.png` | drawn for this project | same as the project (MIT) | — |
+| `store/s1.png`–`store/s4.png` | screenshots of this app at 1024×768 | same as the project (MIT) | — |
+
+No third-party game art, music or sound effects are included.

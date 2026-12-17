@@ -1,0 +1,28 @@
+[package]
+name = "pomodoro-pocket"
+description = "Pocket Tomato: a 25/5 pomodoro timer for the Gizlet OS handheld."
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.88"
+publish = false
+
+[[bin]]
+name = "pomodoro-pocket"
+path = "src/main.rs"
+
+[features]
+# Gizlet OS: link Gizlet runtime 1's libraylib.so (DRM, OpenGL ES) and read the
+# handheld's controls from evdev through gizlet-device-input. See build.rs.
+gizlet-os = ["raylib-sys/nobuild", "rayui/gizlet-os"]
+
+[dependencies]
+rayui = { git = "https://github.com/gizlet/rayui", tag = "v0.5.1" }
+raylib-sys = "6.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+strip = true
