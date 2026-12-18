@@ -25,6 +25,8 @@ pub struct Saved {
     pub today: u32,
     /// The lengths the player chose.
     pub settings: Settings,
+    /// Whether the timer is lit for the night.
+    pub night: bool,
     /// Finished sessions per day, oldest first, `YYYY-MM-DD` keys.
     pub history: Vec<(String, u32)>,
 }
@@ -32,7 +34,7 @@ pub struct Saved {
 impl Saved {
     /// A fresh save: today's date, nothing done, the classic lengths.
     pub fn first(day: String) -> Saved {
-        Saved { day, today: 0, settings: Settings::default(), history: Vec::new() }
+        Saved { day, today: 0, settings: Settings::default(), night: false, history: Vec::new() }
     }
 
     /// Writes today's tally into the history, and drops the days that fell out
@@ -110,6 +112,7 @@ fn parse(text: &str, day: String) -> Saved {
             "long" => set(&mut saved.settings.long_min, parts.next()),
             "rounds" => set(&mut saved.settings.rounds, parts.next()),
             "chime" => saved.settings.chime = parts.next() != Some("0"),
+            "night" => saved.night = parts.next() == Some("1"),
             "hist" => {
                 if let (Some(day), Some(count)) = (parts.next(), parts.next()) {
                     if let Ok(count) = count.parse::<u32>() {
@@ -148,6 +151,7 @@ pub fn save(saved: &Saved) -> std::io::Result<()> {
     text.push_str(&format!("long {}\n", s.long_min));
     text.push_str(&format!("rounds {}\n", s.rounds));
     text.push_str(&format!("chime {}\n", u8::from(s.chime)));
+    text.push_str(&format!("night {}\n", u8::from(saved.night)));
     for (day, count) in &saved.history {
         text.push_str(&format!("hist {} {}\n", day, count));
     }

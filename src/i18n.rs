@@ -120,6 +120,14 @@ impl Lang {
         }
     }
 
+    /// The hint for the key that swaps the day and the night.
+    pub fn lights(self) -> &'static str {
+        match self {
+            Lang::En => "Lights",
+            Lang::Zh => "开关灯",
+        }
+    }
+
     pub fn stats(self) -> &'static str {
         match self {
             Lang::En => "History",

@@ -20,6 +20,13 @@ focus sessions a set holds, and whether the chime plays. A change applies at onc
 while the timer is idle, otherwise from the next phase; Reset defaults goes back
 to 25 / 5 / 15 and four sessions.
 
+## Day and night
+
+The face wears two skins: a cream page around a daytime tomato, and a black page
+around the night one. Only the tomato and the switch under the capsules change.
+Press **X**, or move the focus to that switch and press **A**, to swap them; the
+choice is saved with the rest and is there when you come back.
+
 ## The count it keeps
 
 Each finished focus session adds one to today's tally, with dots for the current

@@ -21,6 +21,9 @@ own component set, so colors, type and controls match the Launcher.
   puts the current phase back to full and pauses.
 - Today's finished focus sessions show under the countdown, as a tally and as
   dots for the current set.
+- **Day and night skins**: the face wears either the daytime tomato on cream or
+  the night one on black. **X**, or the switch under the capsules, swaps them; the
+  choice is saved with the rest.
 - **设置 (Settings)** sets the focus length (5–60 min, steps of 5), the short
   break (1–20 min), the long break (5–45 min), how many focus sessions a set
   holds (2–8) and whether the chime plays. A change applies at once while the
@@ -42,13 +45,15 @@ the desktop Launchers only; see [Distribution](#distribution)).
 
 | Button | Does |
 | --- | --- |
-| D-pad up / down | Move between the rows, buttons and the two page links |
+| D-pad up / down | Move between the rows, the capsules, the day/night switch and the two page links |
 | D-pad left / right | Change the value of a focused setting |
-| A | Press the focused button (start, pause, skip, reset, toggle) |
+| A | Press the focused button (start, pause, skip, reset, open a screen, swap the skin) |
+| X | Swap the day and night skins, wherever the focus is |
+| Y | Open the settings |
 | B | Back to the timer, or ask to leave it |
 
-On a desktop window the same actions are the arrow keys, Enter or Space, and
-Escape or Backspace; a controller works too. rayui maps them through
+On a desktop window the same actions are the arrow keys, Enter or Space,
+Escape or Backspace, and the X and Y keys; a controller works too. rayui maps them through
 [gizlet/device-input](https://github.com/gizlet/device-input), so the player's
 own mapping and the Launcher's A/B swap apply.
 

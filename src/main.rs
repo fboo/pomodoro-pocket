@@ -16,6 +16,7 @@ use rayui::geom::Rect;
 use rayui::images::{Fit, ImageSource, Key};
 use rayui::paint::Painter;
 use rayui::platform::status::Status;
+use raylib_sys::Color;
 use rayui::prelude::*;
 use rayui::theme::{alpha, rgb, rgba, ColorScheme, TextStyle, Theme};
 use settings::{Field, Settings};
@@ -42,6 +43,8 @@ enum Msg {
     BackToTimer,
     Adjust(Field, i8),
     Defaults,
+    /// Switches between the day and the night.
+    Skin,
 }
 
 struct Pocket {
@@ -64,6 +67,8 @@ struct Pocket {
     /// The finished phase the toast already announced.
     last_finished: Option<Phase>,
     confirm_leave: bool,
+    /// Whether the timer wears the night skin.
+    night: bool,
 }
 
 impl Pocket {
@@ -101,6 +106,7 @@ impl Pocket {
             Ok("week") => Screen::Week,
             _ => Screen::Timer,
         };
+        let saved_night = saved.night || std::env::var("POMODORO_NIGHT").is_ok_and(|v| v == "1");
         Pocket {
             saved,
             timer,
@@ -115,6 +121,7 @@ impl Pocket {
             toast_since: 0.0,
             last_finished: None,
             confirm_leave: false,
+            night: saved_night,
         }
     }
 
@@ -170,6 +177,8 @@ impl Pocket {
             seconds: timer.display_seconds() as u32,
             cycle: timer.cycle,
             rounds: timer.settings.rounds,
+            skin: skin_of(self.night),
+            night: self.night,
             labels: [
                 lang.main_action(timer.running).to_string(),
                 lang.skip().to_string(),
@@ -196,15 +205,30 @@ impl Pocket {
         let top = BUTTON_TOP * u - self.theme().density.top_bar - 4.0;
         // Five empty capsules: the cream one and every label are painted into
         // the art, so all five are lettered at the mocks' size and colour.
+        // The day and night switch, lettered into the art like the capsules.
+        let switch = button("")
+            .button_style(ButtonStyle::Text)
+            .width(Size::Fixed(SWITCH_W * u))
+            .height(Size::Fixed(SWITCH_H * u))
+            .on_press(Msg::Skin);
+        // X swaps the light wherever the focus is, so every focusable on the page
+        // carries it; Y opens the settings from anywhere.
+        let lights = lang.lights();
         let buttons = column([
+            // The filled capsule's rim and lettering are the art's alone.
+            button("")
+                .button_style(ButtonStyle::Text)
+                .autofocus()
+                .on_press(Msg::Toggle)
+                .on_secondary(Msg::Skin, lights),
+            button("").button_style(ButtonStyle::Outlined).on_press(Msg::Skip).on_secondary(Msg::Skin, lights),
+            button("").button_style(ButtonStyle::Outlined).on_press(Msg::Reset).on_secondary(Msg::Skin, lights),
             button("")
                 .button_style(ButtonStyle::Outlined)
-                .autofocus()
-                .on_press(Msg::Toggle),
-            button("").button_style(ButtonStyle::Outlined).on_press(Msg::Skip),
-            button("").button_style(ButtonStyle::Outlined).on_press(Msg::Reset),
-            button("").button_style(ButtonStyle::Outlined).on_press(Msg::OpenLengths),
-            button("").button_style(ButtonStyle::Outlined).on_press(Msg::OpenWeek),
+                .on_press(Msg::OpenLengths)
+                .on_secondary(Msg::Skin, lights),
+            button("").button_style(ButtonStyle::Outlined).on_press(Msg::OpenWeek).on_secondary(Msg::Skin, lights),
+            row([switch.on_secondary(Msg::Skin, lights)]).justify(Justify::End).fill_width(),
         ])
         .gap(BUTTON_GAP * u)
         .width(Size::Fixed(BUTTON_W * u))
@@ -214,7 +238,7 @@ impl Pocket {
 
         let side = row([buttons]).justify(Justify::End).fill();
 
-        stack([art, side]).fill().into()
+        stack([art, side]).fill().on_tertiary(Msg::OpenLengths, lang.settings()).into()
     }
 
     fn lengths_page(&self) -> Element<Msg> {
@@ -323,19 +347,21 @@ impl rayui::App for Pocket {
         if self.screen != Screen::Timer {
             return Theme::with_colors(ColorScheme::dark().with_primary(rgb(0xc0453b)));
         }
+        let skin = skin_of(self.night);
         let mut colors = ColorScheme::dark();
-        colors.background_top = rgb(0xC54132);
-        colors.background_bottom = rgb(0xC54132);
-        colors.surface = rgb(0x8E2C27);
-        colors.surface_variant = rgb(0xC54132);
-        colors.outline = rgba(0xFFF6EC, 0x40);
-        colors.on_surface = cream();
-        colors.on_surface_variant = rgba(0xFFF6EC, 0xD0);
-        colors.faint = rgba(0xFFF6EC, 0x73);
-        colors.primary = cream();
+        colors.background_top = skin.page;
+        colors.background_bottom = skin.page;
+        colors.surface = if self.night { rgb(0x2A0C08) } else { rgb(0xC53F32) };
+        colors.surface_variant = skin.page;
+        colors.outline = skin.phase;
+        // The hint bar writes in on_surface: red reads on cream and on black.
+        colors.on_surface = skin.ink;
+        colors.on_surface_variant = if self.night { skin.phase } else { DAY_HINT };
+        colors.faint = skin.phase;
+        colors.primary = skin.pill;
         colors.primary_bright = rgb(0xFFFFFF);
-        colors.on_primary = rgb(0xC54132);
-        colors.success = cream();
+        colors.on_primary = skin.pill_ink;
+        colors.success = skin.ink;
         let mut theme = Theme::with_colors(colors);
         // The capsules' lettering, as the mocks set it.
         theme.typography.label =
@@ -449,6 +475,11 @@ impl rayui::App for Pocket {
             Msg::Toggle => self.timer.toggle(),
             Msg::Skip => self.timer.skip(),
             Msg::Reset => self.timer.reset(),
+            Msg::Skin => {
+                self.night = !self.night;
+                self.saved.night = self.night;
+                let _ = store::save(&self.saved);
+            }
             Msg::AskLeave => self.confirm_leave = true,
             Msg::Stay => self.confirm_leave = false,
             Msg::Leave => {
@@ -531,6 +562,81 @@ impl rayui::App for Pocket {
     }
 }
 
+/// The skin the timer wears. The two differ only in the art behind the dial and
+/// in which way the switch at the bottom right stands; every measurement is the
+/// drawings' own.
+#[derive(Clone, Copy)]
+struct Skin {
+    art: &'static ImageSource,
+    /// The page: cream by day, black by night.
+    page: Color,
+    /// The title, the hour and the battery.
+    header: Color,
+    /// The phase line, the outlined capsules' edges and lettering.
+    phase: Color,
+    /// The countdown, the version line, today's tally and the dots.
+    ink: Color,
+    /// The twelve marks and the hub.
+    mark: Color,
+    /// Both hands.
+    hand: Color,
+    /// The wash between the hands: white, faintly.
+    wash: Color,
+    /// The filled capsule and the switch's track.
+    pill: Color,
+    /// Its lettering.
+    pill_ink: Color,
+    /// The switch's knob.
+    knob: Color,
+    /// The sun, the moon and the switch's divider.
+    icon: Color,
+}
+
+/// The day: a cream page around a red fruit, red lettering.
+const DAY: Skin = Skin {
+    art: &DAY_ART,
+    page: rgb(0xFEF4DA),
+    header: rgb(0xCA4F40),
+    phase: rgb(0xE2A995),
+    ink: rgb(0xC53F32),
+    mark: rgb(0xFFFFFF),
+    hand: rgb(0xFEF4DA),
+    wash: rgba(0xFFFFFF, 0x30),
+    pill: rgb(0xC53F32),
+    pill_ink: rgb(0xFEF4DB),
+    knob: rgb(0xFEF8E9),
+    icon: rgb(0xFAB0A7),
+};
+/// The footer's hints read on cream, so the day keeps them a mid rose.
+const DAY_HINT: Color = rgb(0xC4806F);
+
+/// The night: a black page around a darker fruit, dimmer lettering.
+const NIGHT: Skin = Skin {
+    art: &NIGHT_ART,
+    page: rgb(0x000000),
+    header: rgb(0xB43A2E),
+    phase: rgb(0x7D251C),
+    ink: rgb(0xC53F32),
+    mark: rgb(0xFFFFFF),
+    hand: rgb(0xFEF4DA),
+    wash: rgba(0xFFFFFF, 0x30),
+    pill: rgb(0xC53F32),
+    pill_ink: rgb(0xFEF4DB),
+    knob: rgb(0xFEF8E9),
+    icon: rgb(0xFAB0A7),
+};
+
+/// The skin the timer wears.
+fn skin_of(night: bool) -> Skin {
+    if night { NIGHT } else { DAY }
+}
+
+/// The two tomatoes, kept in the program so a package never has to find an
+/// asset file.
+static DAY_ART: ImageSource = ImageSource::bytes("tomato-day", include_bytes!("../background_daytime.png"));
+static NIGHT_ART: ImageSource =
+    ImageSource::bytes("tomato-night", include_bytes!("../background_night.png"));
+
 /// What the timer face shows, gathered once a frame.
 struct Face {
     /// The page's own header, drawn over the art as the art covers it.
@@ -546,38 +652,31 @@ struct Face {
     /// The capsules' lettering, painted into the art: the action, then the
     /// four that open and steer the day.
     labels: [String; 5],
+    skin: Skin,
+    night: bool,
 }
 
 // The mocks' 1024 × 768 measurements, in their own pixels: everything on the
 // timer is placed from them, so the screen matches the drawings.
 
-/// The tomato art, drawn a little larger than the file and shifted up, so its
-/// cream disc sits where the mocks put it: the file's fruit is smaller than the
-/// mocks' drawing of the same tomato.
-const ART_ZOOM: f32 = 1.152;
-const ART_X: f32 = -77.8;
-const ART_Y: f32 = -110.8;
-
-/// The cream disc of the art, in the mocks' pixels: the phase line and the
-/// countdown keep clear of it.
-const DISC_X: f32 = 512.0;
-const DISC_Y: f32 = 376.0;
-const DISC_R: f32 = 320.0;
-
 /// The clock's hub, its hands and the wash between them.
 const HUB_X: f32 = 512.5;
 const HUB_Y: f32 = 389.5;
-const HUB_R: f32 = 19.0;
+const HUB_R: f32 = 20.0;
 const HOUR_LEN: f32 = 132.0;
 const HOUR_W: f32 = 26.0;
 const MINUTE_LEN: f32 = 163.0;
 const MINUTE_W: f32 = 20.5;
 const SECTOR_R: f32 = 145.0;
+/// The hub's shadow: how far it drops, how far it spreads past the hub, and its
+/// colour at full strength.
+const HUB_SHADOW_DROP: f32 = 3.0;
+const HUB_SHADOW_SPREAD: f32 = 6.0;
+const HUB_SHADOW: Color = rgba(0x7A1F16, 0x0D);
 
 /// The twelve marks, clockwise from twelve: the angle each was drawn at, where
 /// the middle of each round end sits from the hub, and how thick it is. The
-/// mocks' marks were placed by hand, so they drift a degree or two off thirty. The mocks' marks were
-/// placed by hand, so they drift a degree or two off thirty.
+/// mocks' marks were placed by hand, so they drift a degree or two off thirty.
 const TICKS: [(f32, f32, f32, f32); 12] = [
     (0.0, 171.0, 199.0, 14.0),
     (31.8, 184.0, 208.0, 8.0),
@@ -600,18 +699,27 @@ const TITLE_SIZE: f32 = 35.0;
 const PHASE_X: f32 = 60.0;
 const PHASE_CY: f32 = 132.0;
 const PHASE_SIZE: f32 = 39.0;
+/// The leaves' left edge at the phase line's height: the line stops before it.
+const PHASE_ROOM: f32 = 445.0;
 /// The countdown's ink box, which its own typeface is placed on.
 const CLOCK_X: f32 = 63.0;
 const CLOCK_TOP: f32 = 160.0;
 const CLOCK_SIZE: f32 = 85.0;
 /// The mocks set the countdown a little tighter than the face's own spacing.
 const CLOCK_SPACING: f32 = -0.035;
-const DOTS_X: f32 = 70.5;
-const DOTS_Y: f32 = 626.5;
+/// The build's mark, small above the tally.
+const MARK: &str = concat!("V ", env!("CARGO_PKG_VERSION"), " @FBOO");
+/// The build's mark, small under the tally.
+const MARK_X: f32 = 63.0;
+const MARK_TOP: f32 = 595.0;
+const MARK_SIZE: f32 = 13.5;
+const MARK_SPACING: f32 = 0.145;
+const DOTS_X: f32 = 71.0;
+const DOTS_Y: f32 = 666.5;
 const DOT_GAP: f32 = 30.0;
 const DOT_R: f32 = 5.0;
 const TALLY_X: f32 = 61.0;
-const TALLY_CY: f32 = 663.5;
+const TALLY_CY: f32 = 633.0;
 const TALLY_SIZE: f32 = 37.0;
 /// The hour in the top right corner, right-aligned where the mocks end it.
 const HOUR_RIGHT: f32 = 966.0;
@@ -620,22 +728,23 @@ const HOUR_SIZE: f32 = 28.5;
 /// The mocks set the hour a touch wider than the face's own spacing.
 const HOUR_SPACING: f32 = 0.085;
 
-/// The capsules on the right, from the mocks: 100 × 60 with 27 between.
+/// The capsules on the right, from the mocks: 100 × 60 with 34 between.
 const BUTTON_X: f32 = 864.0;
-const BUTTON_TOP: f32 = 185.0;
+const BUTTON_TOP: f32 = 154.0;
 const BUTTON_W: f32 = 100.0;
 const BUTTON_H: f32 = 60.0;
-const BUTTON_GAP: f32 = 27.0;
+const BUTTON_GAP: f32 = 34.25;
 const BUTTON_TEXT: f32 = 50.0;
 
-/// The tomato the dial is painted on, kept in the program so a package never
-/// has to find an asset file.
-static BACKGROUND: ImageSource = ImageSource::bytes("tomato-background", include_bytes!("../BG.png"));
+/// The day and night switch under the capsules.
+const SWITCH_X: f32 = 883.0;
+const SWITCH_Y: f32 = 626.0;
+const SWITCH_W: f32 = 82.0;
+const SWITCH_H: f32 = 36.0;
 
-/// Paints the dial on the background art: twelve marks, an hour hand fixed at
-/// twelve and the minute hand at the minutes left, the wash between them
-/// turning back towards twelve as the phase runs out. The labels on the red go
-/// around it.
+/// Paints the skin's art, the dial on it, and the labels: twelve marks, an hour
+/// hand fixed at twelve and the minute hand at the minutes left, the wash
+/// between them turning back towards twelve as the phase runs out.
 fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     // The mocks are drawn on 1024 × 768; every measurement below is in those
     // pixels and lands here through `at`, which keeps the picture centred when
@@ -643,41 +752,32 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     let (screen_w, screen_h) = viewport();
     let s = (screen_w / 1024.0).max(screen_h / 768.0);
     let ox = (screen_w - 1024.0 * s) / 2.0;
-    let oy = (screen_h - 768.0 * s) / 2.0;
-    let at = |x: f32, y: f32| (ox + x * s, oy + y * s);
+    let at = |x: f32, y: f32| (ox + x * s, y * s);
+    let skin = &face.skin;
 
-    let w = 1024.0 * ART_ZOOM * s;
-    let h = 768.0 * ART_ZOOM * s;
-    let (ax, ay) = at(ART_X, ART_Y);
-    let key = Key::new(&BACKGROUND, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    let (ax, ay) = at(0.0, 0.0);
+    let w = 1024.0 * s;
+    let h = 768.0 * s;
+    let key = Key::new(skin.art, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
     if let Some(tex) = p.images.get(&key) {
         p.texture(tex, ax, ay, w, h, rgb(0xffffff));
     }
 
-    let cream = rgb(0xFEF8E9);
-    // The top bar and the phase name are a shade less bright than the countdown
-    // in the mocks, the phase name much fainter.
-    let header = rgb(0xFAEFED);
-    let phase_ink = rgba(0xFEF8E9, 0x90);
-    let page_red = rgb(0xC54132);
-    let hand = rgb(0xBA0000);
-    let mark = rgb(0xC33A2E);
     let (cx, cy) = at(HUB_X, HUB_Y);
 
     for (deg, inner, outer, thick) in TICKS {
         let (sin, cos) = deg.to_radians().sin_cos();
         let (x1, y1) = (cx + sin * inner * s, cy - cos * inner * s);
         let (x2, y2) = (cx + sin * outer * s, cy - cos * outer * s);
-        p.line(x1, y1, x2, y2, thick * s, mark);
-        p.circle(x1, y1, thick * s / 2.0, mark);
-        p.circle(x2, y2, thick * s / 2.0, mark);
+        p.line(x1, y1, x2, y2, thick * s, skin.mark);
+        p.circle(x1, y1, thick * s / 2.0, skin.mark);
+        p.circle(x2, y2, thick * s / 2.0, skin.mark);
     }
 
-    // The wash runs from twelve, clockwise, to the minute hand, and closes into
-    // a full disc when the phase is set to a whole hour.
-    let deg = (face.seconds as f32 / 10.0) % 360.0;
+    // The wash runs from twelve, clockwise, to the minute hand; a whole hour
+    // closes it into a full disc, both ends meeting at twelve.
+    let deg = (face.seconds as f32 / 10.0).min(360.0);
     if deg > 0.2 {
-        let wash = rgb(0xFEADA3);
         let steps = (deg / 3.0).ceil() as i32;
         let far = SECTOR_R * s;
         for step in 0..steps {
@@ -689,68 +789,80 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
                 (cx, cy),
                 (cx + s0 * far, cy - c0 * far),
                 (cx + s1 * far, cy - c1 * far),
-                wash,
+                skin.wash,
             );
         }
     }
 
     // The hour hand stands at twelve for the whole phase; the minute hand is the
     // time left, so it walks back to twelve as the phase runs out.
-    p.line(cx, cy, cx, cy - HOUR_LEN * s, HOUR_W * s, hand);
-    p.circle(cx, cy - HOUR_LEN * s, HOUR_W * s / 2.0, hand);
+    p.line(cx, cy, cx, cy - HOUR_LEN * s, HOUR_W * s, skin.hand);
+    p.circle(cx, cy - HOUR_LEN * s, HOUR_W * s / 2.0, skin.hand);
     let (msin, mcos) = deg.to_radians().sin_cos();
     let (mx, my) = (cx + msin * MINUTE_LEN * s, cy - mcos * MINUTE_LEN * s);
-    p.line(cx, cy, mx, my, MINUTE_W * s, hand);
-    p.circle(mx, my, MINUTE_W * s / 2.0, hand);
-    p.circle(cx, cy, HUB_R * s, rgb(0xFF0000));
+    p.line(cx, cy, mx, my, MINUTE_W * s, skin.hand);
+    p.circle(mx, my, MINUTE_W * s / 2.0, skin.hand);
+    // The hub casts a soft dark-red shadow three pixels lower: ten discs, each
+    // a twentieth of the shadow, thinning out to the rim.
+    for step in 0..10 {
+        p.circle(cx, cy + HUB_SHADOW_DROP * s, (HUB_R + HUB_SHADOW_SPREAD - step as f32) * s,
+            HUB_SHADOW);
+    }
+    p.circle(cx, cy, HUB_R * s, skin.mark);
 
-    // The labels on the red, left of the fruit.
+    // The labels on the page, left of the fruit.
     let (title_x, title_y) = at(TITLE_X, TITLE_CY);
-    p.text_mid(&face.title, title_x, title_y, TITLE_SIZE * s, Weight::Regular, header);
-    // The phase line lives on the red: it shrinks rather than run under the
-    // fruit, to where the disc's edge is at its height.
+    p.text_mid(&face.title, title_x, title_y, TITLE_SIZE * s, Weight::Regular, skin.header);
+
+    // The phase line shrinks rather than run under the leaves.
     let (phase_x, phase_y) = at(PHASE_X, PHASE_CY);
-    let dy = DISC_Y - PHASE_CY;
-    let edge = DISC_X - (DISC_R * DISC_R - dy * dy).max(0.0).sqrt();
-    let room = (at(edge, 0.0).0 - phase_x - 3.0 * s).max(80.0 * s);
+    let room = (at(PHASE_ROOM, 0.0).0 - phase_x - 3.0 * s).max(80.0 * s);
     let want = PHASE_SIZE * s;
     let measured = p.measure(&face.line, want, Weight::Regular);
     let phase_size = if measured > room { want * room / measured } else { want };
-    p.text_mid(&face.line, phase_x, phase_y, phase_size, Weight::Regular, phase_ink);
-    let (clock_x, clock_y) = at(CLOCK_X, CLOCK_TOP);
-    glyphs::draw(p, &face.clock, clock_x, clock_y, CLOCK_SIZE * s, CLOCK_SPACING, cream);
+    p.text_mid(&face.line, phase_x, phase_y, phase_size, Weight::Regular, skin.phase);
 
-    // The set's dots and today's tally, bottom left.
+    let (clock_x, clock_y) = at(CLOCK_X, CLOCK_TOP);
+    glyphs::draw(p, &face.clock, clock_x, clock_y, CLOCK_SIZE * s, CLOCK_SPACING, skin.ink);
+
+    // The build's mark, the tally and the set's dots, in that order.
+    let (mark_x, mark_y) = at(MARK_X, MARK_TOP);
+    // Drawn twice, a hair apart: the mocks set the mark a weight heavier than
+    // the countdown's own face.
+    glyphs::draw(p, MARK, mark_x, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
+    glyphs::draw(p, MARK, mark_x + 0.45 * s, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
+    let (tally_x, tally_y) = at(TALLY_X, TALLY_CY);
+    p.text_mid(&face.tally, tally_x, tally_y, TALLY_SIZE * s, Weight::Regular, skin.ink);
     for index in 0..face.rounds {
         let (dx, dy) = at(DOTS_X + index as f32 * DOT_GAP, DOTS_Y);
         let filled = index < face.cycle;
-        p.circle(dx, dy, DOT_R * s, rgba(0xFEF8E9, if filled { 0xF0 } else { 0x4D }));
+        p.circle(dx, dy, DOT_R * s, rgba_ink(skin.ink, if filled { 0xFF } else { 0x4D }));
     }
-    let (tally_x, tally_y) = at(TALLY_X, TALLY_CY);
-    p.text_mid(&face.tally, tally_x, tally_y, TALLY_SIZE * s, Weight::Regular, cream);
 
-    // The capsules: the first cream and lettered in the page's red, the rest
-    // outlined and lettered in the mocks' faded cream.
+    // The capsules: the first filled and lettered in the page's colour, the rest
+    // outlined and lettered in the faded one.
     let (pill_x, pill_y) = at(BUTTON_X, BUTTON_TOP);
-    p.rect(pill_x, pill_y, BUTTON_W * s, BUTTON_H * s, BUTTON_H * s / 2.0, cream);
+    p.rect(pill_x, pill_y, BUTTON_W * s, BUTTON_H * s, BUTTON_H * s / 2.0, skin.pill);
     for (index, label) in face.labels.iter().enumerate() {
         let (bx, by) = at(
             BUTTON_X + BUTTON_W / 2.0,
             BUTTON_TOP + index as f32 * (BUTTON_H + BUTTON_GAP) + BUTTON_H / 2.0,
         );
-        let ink = if index == 0 { page_red } else { phase_ink };
+        let ink = if index == 0 { skin.pill_ink } else { skin.phase };
         p.text_center(label, bx, by, BUTTON_TEXT * s, Weight::Regular, ink);
     }
 
+    draw_switch(p, skin, face.night, s, at);
+
     // The art covers the page's own top bar, so the hour and the battery are put
-    // back on the red, right-aligned as the mocks have them.
+    // back on it, right-aligned as the mocks have them.
     let (hour_right, hour_cy) = at(HOUR_RIGHT, HOUR_CY);
     let hour = face.status.time_text();
-    let hour_w = glyphs::draw_right(p, &hour, hour_right, hour_cy, HOUR_SIZE * s, HOUR_SPACING, header);
+    let hour_w = glyphs::draw_right(p, &hour, hour_right, hour_cy, HOUR_SIZE * s, HOUR_SPACING, skin.header);
     if let Some(battery) = &face.status.battery {
         let height = 16.0 * s;
         let right = hour_right - hour_w - 16.0 * s;
-        let tint = if battery.charging || battery.percent > 15 { header } else { rgb(0xFFC7BC) };
+        let tint = if battery.charging || battery.percent > 15 { skin.header } else { skin.icon };
         rayui::icons::battery(
             p,
             right - height * 2.0,
@@ -758,19 +870,67 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
             height,
             battery.percent,
             battery.charging,
-            cream,
+            skin.header,
             tint,
         );
     }
 }
 
-fn main() {
-    rayui::run(Pocket::new());
+/// The switch under the capsules: the track with its divider, the knob at the
+/// side of the current skin, and the sun or the moon on the other.
+fn draw_switch(
+    p: &mut Painter,
+    skin: &Skin,
+    night: bool,
+    s: f32,
+    at: impl Fn(f32, f32) -> (f32, f32),
+) {
+    let (x, y) = at(SWITCH_X, SWITCH_Y);
+    let w = SWITCH_W * s;
+    let h = SWITCH_H * s;
+    p.rect(x, y, w, h, h / 2.0, skin.pill);
+
+    let (line_x, _) = at(SWITCH_X + SWITCH_W / 2.0, SWITCH_Y);
+    p.line(line_x, y + h * 0.30, line_x, y + h * 0.70, 1.2 * s, skin.icon);
+
+    let knob_r = (h - 4.0 * s) / 2.0;
+    let knob_x = if night { x + 2.0 * s + knob_r } else { x + w - 2.0 * s - knob_r };
+    let (icon_x, _) = if night {
+        at(SWITCH_X + SWITCH_W - 24.0, SWITCH_Y)
+    } else {
+        at(SWITCH_X + 24.0, SWITCH_Y)
+    };
+    let icon_y = y + h / 2.0;
+
+    // A sun: a disc with eight short rays; a moon: a crescent, cut out of the
+    // track.
+    if night {
+        crescent(p, icon_x, icon_y, 10.0 * s, skin.icon, skin.pill);
+    } else {
+        p.circle(icon_x, icon_y, 5.4 * s, skin.icon);
+        for step in 0..8 {
+            let (sin, cos) = (step as f32 * 45.0).to_radians().sin_cos();
+            let (x1, y1) = (icon_x + sin * 8.2 * s, icon_y - cos * 8.2 * s);
+            let (x2, y2) = (icon_x + sin * 11.8 * s, icon_y - cos * 11.8 * s);
+            p.line(x1, y1, x2, y2, 2.6 * s, skin.icon);
+        }
+    }
+    p.circle(knob_x, y + h / 2.0, knob_r, skin.knob);
 }
 
-/// The cream of the fruit, used for text on the red.
-const fn cream() -> raylib_sys::Color {
-    rgb(0xFFF6EC)
+/// A crescent moon: a disc with a second, offset disc cut out of it.
+fn crescent(p: &mut Painter, cx: f32, cy: f32, r: f32, ink: Color, cut: Color) {
+    p.circle(cx, cy, r, ink);
+    p.circle(cx + r * 0.46, cy - r * 0.44, r * 0.86, cut);
+}
+
+/// The same colour at the given alpha.
+fn rgba_ink(c: Color, a: u8) -> Color {
+    rgba(((c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32) as u32, a)
+}
+
+fn main() {
+    rayui::run(Pocket::new());
 }
 
 fn parse_phase(name: &str) -> Option<Phase> {

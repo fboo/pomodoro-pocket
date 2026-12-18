@@ -17,34 +17,39 @@ shot() {
         cargo run --locked --release --quiet
 }
 
-# A week of history the stats screen can draw, ending today.
-seed_week() {
-    python3 - "$1" <<'PY'
+# A save the shots are drawn from, so the lengths and the skin do not depend on
+# whatever this machine happens to be playing with. `seed <dir> <night> [counts…]`
+seed() {
+    local dir=$1 night=$2
+    shift 2
+    python3 - "$dir" "$night" "$@" <<'PY'
 import datetime, pathlib, sys
+dir, night, counts = sys.argv[1], sys.argv[2], sys.argv[3:] or ["0"]
 today = datetime.date.today()
-counts = [0, 2, 1, 4, 3, 5, 3]
 lines = ["v2", f"day {today.isoformat()}", "today 3", "focus 25", "short 5",
-         "long 15", "rounds 4", "chime 1"]
+         "long 15", "rounds 4", "chime 1", f"night {night}"]
 for index, count in enumerate(counts):
     day = today - datetime.timedelta(days=len(counts) - 1 - index)
     lines.append(f"hist {day.isoformat()} {count}")
-path = pathlib.Path(sys.argv[1])
+path = pathlib.Path(dir)
 path.mkdir(parents=True, exist_ok=True)
 (path / "pomodoro-pocket.save").write_text("\n".join(lines) + "\n")
 PY
 }
 
 # 1. A fresh set, paused at the start of the first focus session.
-shot store/s1.png 45 POMODORO_DEMO="focus,1500,0,0,0,"
+seed /tmp/pomodoro-shots 0
+shot store/s1.png 45 POMODORO_DEMO="focus,1500,0,0,0," GIZLET_SAVE_DIR=/tmp/pomodoro-shots
 # 2. Focus running, three sessions already done today.
-shot store/s2.png 45 POMODORO_DEMO="focus,754,3,3,1,"
-# 3. A finished focus session: the next phase waits, the tally and the short
-#    notice moved. The wait keeps the notice on screen.
-shot store/s3.png 120 POMODORO_DEMO="short,300,4,3,0,focus"
+shot store/s2.png 45 POMODORO_DEMO="focus,754,3,3,1," GIZLET_SAVE_DIR=/tmp/pomodoro-shots
+# 3. A finished focus session after dark: the next phase waits, the tally and
+#    the short notice moved. The wait keeps the notice on screen.
+seed /tmp/pomodoro-shots-night 1
+shot store/s3.png 120 POMODORO_DEMO="short,300,4,3,0,focus" GIZLET_SAVE_DIR=/tmp/pomodoro-shots-night
 # 4. The lengths the player chose.
 shot store/s4.png 400 POMODORO_SCREEN=lengths GIZLET_SAVE_DIR=/tmp/pomodoro-shots
 # 5. The last seven days.
-seed_week /tmp/pomodoro-shots-week
-shot store/s5.png 400 POMODORO_SCREEN=week GIZLET_SAVE_DIR=/tmp/pomodoro-shots-week
+seed /tmp/pomodoro-shots 0 0 2 1 4 3 5 3
+shot store/s5.png 400 POMODORO_SCREEN=week GIZLET_SAVE_DIR=/tmp/pomodoro-shots
 
 ls -l store/s*.png

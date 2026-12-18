@@ -1,7 +1,7 @@
 [package]
 name = "pomodoro-pocket"
 description = "Pocket Tomato: a 25/5 pomodoro timer for the Gizlet OS handheld."
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 rust-version = "1.88"
