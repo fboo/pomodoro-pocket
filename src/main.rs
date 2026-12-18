@@ -418,7 +418,14 @@ impl rayui::App for Pocket {
             Screen::Lengths => lang.settings(),
             Screen::Week => lang.stats(),
         };
-        let mut page = page(title).body(body).on_back(back);
+        let mut page = if self.screen == Screen::Timer {
+            // The tomato art carries the bar's title, hour and battery itself.
+            page("").no_status()
+        } else {
+            page(title)
+        }
+        .body(body)
+        .on_back(back);
         if self.screen == Screen::Timer {
             // The capsules sit at the mocks' right margin, 60 of 1024.
             page = page.margin(60.0 * viewport().0 / 1024.0);
@@ -589,7 +596,7 @@ const TICKS: [(f32, f32, f32, f32); 12] = [
 /// Where the labels sit, from the mocks' ink boxes.
 const TITLE_X: f32 = 62.0;
 const TITLE_CY: f32 = 48.5;
-const TITLE_SIZE: f32 = 30.0;
+const TITLE_SIZE: f32 = 35.0;
 const PHASE_X: f32 = 60.0;
 const PHASE_CY: f32 = 132.0;
 const PHASE_SIZE: f32 = 39.0;
@@ -607,11 +614,11 @@ const TALLY_X: f32 = 61.0;
 const TALLY_CY: f32 = 663.5;
 const TALLY_SIZE: f32 = 37.0;
 /// The hour in the top right corner, right-aligned where the mocks end it.
-const HOUR_RIGHT: f32 = 963.0;
+const HOUR_RIGHT: f32 = 966.0;
 const HOUR_CY: f32 = 48.5;
-const HOUR_SIZE: f32 = 27.5;
+const HOUR_SIZE: f32 = 28.5;
 /// The mocks set the hour a touch wider than the face's own spacing.
-const HOUR_SPACING: f32 = 0.05;
+const HOUR_SPACING: f32 = 0.085;
 
 /// The capsules on the right, from the mocks: 100 × 60 with 27 between.
 const BUTTON_X: f32 = 864.0;
