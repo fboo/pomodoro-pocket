@@ -14,6 +14,7 @@ use i18n::Lang;
 use rayui::geom::Rect;
 use rayui::images::{Fit, ImageSource, Key};
 use rayui::paint::Painter;
+use rayui::platform::status::Status;
 use rayui::prelude::*;
 use rayui::theme::{alpha, rgb, rgba, ColorScheme, TextStyle, Theme};
 use settings::{Field, Settings};
@@ -55,6 +56,10 @@ struct Pocket {
     /// The line under the tally, shown for a few seconds after a phase ends.
     toast: Option<String>,
     toast_since: f64,
+    /// The hour, the battery and the controllers the header shows, and when it
+    /// was last read.
+    status: Status,
+    status_at: u64,
     /// The finished phase the toast already announced.
     last_finished: Option<Phase>,
     confirm_leave: bool,
@@ -103,6 +108,8 @@ impl Pocket {
             chime: Chime::new(),
             last_now: 0.0,
             last_day_check: 0.0,
+            status: Status::read(0),
+            status_at: 0,
             toast: None,
             toast_since: 0.0,
             last_finished: None,
@@ -153,6 +160,8 @@ impl Pocket {
         let (width, _) = viewport();
 
         let face = Face {
+            title: self.lang.title().to_string(),
+            status: self.status.clone(),
             line: self.face_line(),
             clock: timer.clock(),
             tally: lang.today(timer.today),
@@ -201,7 +210,7 @@ impl Pocket {
 
         let side = row([buttons])
             .justify(Justify::End)
-            .padding(Insets { right: width * 0.055, ..Insets::ZERO })
+            .padding(Insets { right: width * 0.03, ..Insets::ZERO })
             .fill();
 
         stack([art, side]).fill().into()
@@ -462,6 +471,14 @@ impl rayui::App for Pocket {
         let step = (cx.now - self.last_now).clamp(0.0, 1.0);
         self.last_now = cx.now;
         let mut changed = self.timer.tick(step);
+        // The header shows minutes only, so reading the clock every half minute
+        // is enough.
+        let at = (cx.now / 30.0) as u64;
+        if at != self.status_at {
+            self.status_at = at;
+            self.status = Status::read(0);
+            changed = true;
+        }
 
         if self.timer.finished.is_some() && self.timer.today != self.saved.today {
             self.persist();
@@ -500,6 +517,9 @@ impl rayui::App for Pocket {
 
 /// What the timer face shows, gathered once a frame.
 struct Face {
+    /// The page's own header, drawn over the art as the art covers it.
+    title: String,
+    status: Status,
     line: String,
     clock: String,
     tally: String,
@@ -524,29 +544,23 @@ static BACKGROUND: ImageSource = ImageSource::bytes("tomato-background", include
 /// twelve and the minute hand at the minutes left, turning back towards twelve
 /// as the phase runs out. The labels on the red go around it.
 fn draw_face(p: &mut Painter, r: Rect, face: &Face) {
-    // The art is letterboxed into the body, so the dial is measured through
-    // the same placement the image widget uses.
-    // The art covers the body: as wide as it or as tall as it, whichever is
-    // more, pinned to the top so only the red below the fruit is cropped.
-    let s = (r.w / 1024.0).max(r.h / 768.0);
+    // The art covers the whole window from its top left corner, under the title
+    // and the hint bar too, so nothing of the page's own background shows. A
+    // window wider or taller than 4:3 crops the art evenly on both sides; the
+    // fruit stays centred and uncut.
+    let (screen_w, screen_h) = viewport();
+    let s = (screen_w / 1024.0).max(screen_h / 768.0);
     let (w, h) = (1024.0 * s, 768.0 * s);
-    let x = r.x + (r.w - w) / 2.0;
-    let y = r.y;
-    let u = s;
+    let x = (screen_w - w) / 2.0;
+    let y = (screen_h - h) / 2.0;
     let key = Key::new(&BACKGROUND, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
     if let Some(tex) = p.images.get(&key) {
         p.texture(tex, x, y, w, h, rgb(0xffffff));
     }
-    // The page paints a glow over its background; paint the same one over the
-    // art, so the body's edge is not a line across the top.
-    let (screen_w, screen_h) = viewport();
-    p.circle_gradient(
-        screen_w * 0.5,
-        -screen_h * 0.15,
-        screen_h.max(screen_w * 0.6) * 0.95,
-        rgba(0xFFF6EC, 0x17),
-        rgba(0xFFF6EC, 0x00),
-    );
+    // Labels keep their own scale: the art's, taken from the body, would grow
+    // them along with the fruit.
+    let u = (r.w / 1024.0).max(r.h / 768.0);
+
     let cream = rgb(0xFFF6EC);
     let soft = rgba(0xFFF6EC, 0xC9);
     let ink = rgb(0xA1171D);
@@ -555,14 +569,16 @@ fn draw_face(p: &mut Painter, r: Rect, face: &Face) {
     let cy = y + FACE_Y * s;
     let radius = FACE_R * s;
 
-    // Twelve ticks, the quarters longer and thicker.
-    for index in 0..12 {
+    // Eleven ticks, the quarters longer and thicker. The art's calyx already
+    // covers twelve, so no tick goes there.
+    for index in 1..12 {
         let quarter = index % 3 == 0;
         let deg = index as f32 * 30.0 - 90.0;
         let (sin, cos) = deg.to_radians().sin_cos();
-        let out = radius * 0.705;
-        let inside = radius * if quarter { 0.575 } else { 0.60 };
-        let thick = if quarter { 15.0 * u } else { 9.0 * u };
+        // The ring sits well inside the cream, under the leaves at twelve.
+        let out = radius * if quarter { 0.655 } else { 0.635 };
+        let inside = radius * if quarter { 0.47 } else { 0.50 };
+        let thick = if quarter { 14.0 * s } else { 8.0 * s };
         let (x1, y1) = (cx + cos * out, cy + sin * out);
         let (x2, y2) = (cx + cos * inside, cy + sin * inside);
         p.line(x1, y1, x2, y2, thick, tick);
@@ -572,21 +588,30 @@ fn draw_face(p: &mut Painter, r: Rect, face: &Face) {
 
     // The hour hand stays at twelve; the minute hand is the time left, at its
     // minute mark, so it walks back to twelve as the phase ends.
-    let hour = radius * 0.40;
-    p.line(cx, cy, cx, cy - hour, 26.0 * u, ink);
-    p.circle(cx, cy - hour, 13.0 * u, ink);
+    let hour = radius * 0.42;
+    p.line(cx, cy, cx, cy - hour, 26.0 * s, ink);
+    p.circle(cx, cy - hour, 13.0 * s, ink);
     let deg = face.seconds as f32 / 10.0;
     let (msin, mcos) = (deg - 90.0).to_radians().sin_cos();
-    let minute = radius * 0.56;
+    let minute = radius * 0.66;
     let (mx, my) = (cx + mcos * minute, cy + msin * minute);
-    p.line(cx, cy, mx, my, 24.0 * u, ink);
-    p.circle(mx, my, 12.0 * u, ink);
-    p.circle(cx, cy, 28.0 * u, rgb(0xE32219));
-    p.circle(cx, cy, 17.0 * u, rgb(0xF4302A));
+    p.line(cx, cy, mx, my, 24.0 * s, ink);
+    p.circle(mx, my, 12.0 * s, ink);
+    p.circle(cx, cy, 28.0 * s, rgb(0xE32219));
+    p.circle(cx, cy, 17.0 * s, rgb(0xF4302A));
 
-    // The labels on the red, left of the fruit.
+    // The labels on the red, left of the fruit. The clock takes the widest size
+    // that still clears the fruit's edge at the height of its lowest row, so a
+    // longer time never runs into the cream.
     p.text(&face.line, r.x + 2.0, r.y + 24.0 * u, 30.0 * u, Weight::Regular, soft);
-    p.text(&face.clock, r.x + 2.0, r.y + 58.0 * u, 96.0 * u, Weight::Regular, cream);
+    let want = 96.0 * u;
+    let clock_top = r.y + 58.0 * u;
+    let reach = radius * radius - (clock_top + want - cy) * (clock_top + want - cy);
+    let room = (cx - reach.max(0.0).sqrt() - (r.x + 2.0) - 12.0 * u).max(40.0 * u);
+    let measured = p.measure(&face.clock, want, Weight::Regular);
+    let clock_size = if measured > room { (want * room / measured).max(40.0 * u) } else { want };
+    let clock_top = clock_top + want - clock_size;
+    p.text(&face.clock, r.x + 2.0, clock_top, clock_size, Weight::Regular, cream);
     if let Some(toast) = &face.toast {
         p.text(toast, r.x + 4.0, r.y + 156.0 * u, 21.0 * u, Weight::Regular, rgba(0xFFF6EC, 0xB0));
     }
@@ -603,6 +628,26 @@ fn draw_face(p: &mut Painter, r: Rect, face: &Face) {
         );
     }
     p.text(&face.tally, r.x + 2.0, r.y + r.h - 48.0 * u, 30.0 * u, Weight::Regular, cream);
+    // The art covers the page's own top bar, so its title, the hour and the
+    // battery are put back on the red, laid out as the bar lays them out.
+    let density = p.theme.density;
+    let headline = p.theme.text(Type::Headline);
+    let mid = density.top_bar * 0.5;
+    p.text_mid(&face.title, density.margin, mid, headline.size, headline.weight, cream);
+    let mut x = p.w - density.margin;
+    if let Some(battery) = &face.status.battery {
+        let h = 18.0;
+        x -= h * 2.0 + 6.0;
+        let tint = if battery.charging || battery.percent > 15 { cream } else { rgb(0xFFC7BC) };
+        rayui::icons::battery(p, x, mid, h, battery.percent, battery.charging, cream, tint);
+        let label = format!("{}%", battery.percent);
+        x -= p.measure(&label, 22.0, Weight::Regular) + 10.0;
+        p.text_mid(&label, x, mid, 22.0, Weight::Regular, soft);
+        x -= 24.0;
+    }
+    let hour = face.status.time_text();
+    x -= p.measure(&hour, 28.0, Weight::Display);
+    p.text_mid(&hour, x, mid, 28.0, Weight::Display, cream);
 }
 
 fn main() {
