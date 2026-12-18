@@ -11,8 +11,10 @@ mod timer;
 
 use chime::Chime;
 use i18n::Lang;
+use rayui::geom::Rect;
+use rayui::paint::Painter;
 use rayui::prelude::*;
-use rayui::theme::{alpha, rgb, ColorScheme, TextStyle, Theme};
+use rayui::theme::{alpha, rgb, rgba, ColorScheme, TextStyle, Theme};
 use settings::{Field, Settings};
 use timer::{Phase, Timer};
 
@@ -128,72 +130,80 @@ impl Pocket {
             .collect()
     }
 
+    /// The line above the digits: the phase, or what just ended.
+    fn face_line(&self) -> String {
+        let lang = self.lang;
+        let timer = &self.timer;
+        match timer.finished {
+            Some(Phase::Focus) => {
+                // The set restarts at zero after its last focus session, so the
+                // finished count is the full set in that case.
+                let done = if timer.cycle == 0 { timer.settings.rounds } else { timer.cycle };
+                lang.did_focus(done, timer.settings.rounds)
+            }
+            Some(_) => lang.did_break().into(),
+            None => lang.phase(timer.phase).into(),
+        }
+    }
+
     fn timer_page(&self) -> Element<Msg> {
         let lang = self.lang;
         let timer = &self.timer;
         let (width, _) = viewport();
-        // The digits take the width they can: a handheld's 640×480 and a wide
-        // desktop window see the same layout, larger.
-        let digits = (width * 0.175).clamp(78.0, 158.0);
 
-        let status = match timer.finished {
-            Some(ended) => text(lang.time_is_up(ended)).style(Type::Headline).role(Role::Primary),
-            None => text(lang.phase(timer.phase)).style(Type::Title).role(match timer.phase {
-                Phase::Focus => Role::Primary,
-                Phase::ShortBreak | Phase::LongBreak => Role::Success,
-            }),
+        let face = Face {
+            line: self.face_line(),
+            clock: timer.clock(),
+            tally: lang.today(timer.today),
+            toast: self.toast.clone(),
+            left: timer.left(),
+            cycle: timer.cycle,
+            rounds: timer.settings.rounds,
         };
+        let art = custom(move |p, r, _| draw_face(p, r, &face)).fill();
 
-        let clock = text(timer.clock())
-            .text_style(TextStyle::new(digits, Weight::Bold))
-            .role(Role::OnSurface);
-
-        let bar = row([progress(timer.left())]).max_width(width * 0.62);
-
-        let dots = row((0..timer.settings.rounds)
-            .map(|index| {
-                let done = index < timer.cycle;
-                text("●")
-                    .text_style(TextStyle::new(16.0, Weight::Regular))
-                    .role(if done { Role::Primary } else { Role::Outline })
-            })
-            .collect::<Vec<_>>())
-        .gap(8.0)
-        .justify(Justify::Center);
-
-        let tally = text(lang.today(timer.today)).style(Type::Body).role(Role::OnSurfaceVariant);
-
-        // The toast takes a line of its own above the buttons, so it never
-        // covers them and nothing jumps when it goes.
-        let toast_line = text(self.toast.clone().unwrap_or_default())
-            .style(Type::Caption)
-            .role(Role::Primary)
-            .height(Size::Fixed(22.0));
-
-        let buttons = row([
-            button(lang.main_action(timer.running, timer.finished.is_some()))
+        let button_w = (width * 0.0855).clamp(64.0, 108.0);
+        let button_h = (width * 0.0588).clamp(44.0, 74.0);
+        let label = TextStyle::new((width * 0.0267).clamp(16.0, 32.0), Weight::Regular);
+        let buttons = column([
+            button(lang.main_action(timer.running))
                 .button_style(ButtonStyle::Filled)
+                .text_style(label)
+                .height(Size::Fixed(button_h))
                 .autofocus()
                 .on_press(Msg::Toggle),
-            button(lang.skip()).button_style(ButtonStyle::Outlined).on_press(Msg::Skip),
-            button(lang.reset()).button_style(ButtonStyle::Text).on_press(Msg::Reset),
+            button(lang.skip())
+                .button_style(ButtonStyle::Outlined)
+                .text_style(label)
+                .height(Size::Fixed(button_h))
+                .on_press(Msg::Skip),
+            button(lang.reset())
+                .button_style(ButtonStyle::Outlined)
+                .text_style(label)
+                .height(Size::Fixed(button_h))
+                .on_press(Msg::Reset),
+            button(lang.settings())
+                .button_style(ButtonStyle::Outlined)
+                .text_style(label)
+                .height(Size::Fixed(button_h))
+                .on_press(Msg::OpenLengths),
+            button(lang.stats())
+                .button_style(ButtonStyle::Outlined)
+                .text_style(label)
+                .height(Size::Fixed(button_h))
+                .on_press(Msg::OpenWeek),
         ])
-        .gap(14.0)
+        .gap((width * 0.0185).max(10.0))
+        .width(Size::Fixed(button_w))
+        .fill_height()
         .justify(Justify::Center);
 
-        let others = row([
-            button(lang.settings()).button_style(ButtonStyle::Text).on_press(Msg::OpenLengths),
-            text("·").role(Role::Outline).style(Type::Caption),
-            button(lang.stats()).button_style(ButtonStyle::Text).on_press(Msg::OpenWeek),
-        ])
-        .gap(6.0)
-        .justify(Justify::Center);
+        let side = row([buttons])
+            .justify(Justify::End)
+            .padding(Insets { right: width * 0.055, ..Insets::ZERO })
+            .fill();
 
-        column([status, clock, bar, dots, tally, toast_line, buttons, others])
-            .gap(12.0)
-            .center()
-            .fill()
-            .into()
+        stack([art, side]).fill().into()
     }
 
     fn lengths_page(&self) -> Element<Msg> {
@@ -296,9 +306,26 @@ impl rayui::App for Pocket {
         self.lang.title().into()
     }
 
-    /// The tomato the app is named after, on the launcher's own dark scheme.
+    /// The timer sits on the fruit's red; the settings and stats pages keep
+    /// the launcher's dark scheme with the tomato as their accent.
     fn theme(&self) -> Theme {
-        Theme::with_colors(ColorScheme::dark().with_primary(rgb(0xc0453b)))
+        if self.screen != Screen::Timer {
+            return Theme::with_colors(ColorScheme::dark().with_primary(rgb(0xc0453b)));
+        }
+        let mut colors = ColorScheme::dark();
+        colors.background_top = rgb(0xC94A41);
+        colors.background_bottom = rgb(0xB93A34);
+        colors.surface = rgb(0x8E2C27);
+        colors.surface_variant = rgb(0xA03A33);
+        colors.outline = rgba(0xFFF6EC, 0x66);
+        colors.on_surface = cream();
+        colors.on_surface_variant = rgba(0xFFF6EC, 0xD0);
+        colors.faint = rgba(0xFFF6EC, 0x73);
+        colors.primary = cream();
+        colors.primary_bright = rgb(0xFFFFFF);
+        colors.on_primary = rgb(0xB23A33);
+        colors.success = cream();
+        Theme::with_colors(colors)
     }
 
     fn seed_text(&self) -> Vec<String> {
@@ -308,9 +335,9 @@ impl rayui::App for Pocket {
             lang.phase(Phase::Focus).into(),
             lang.phase(Phase::ShortBreak).into(),
             lang.phase(Phase::LongBreak).into(),
-            lang.main_action(false, false).into(),
-            lang.main_action(false, true).into(),
-            lang.main_action(true, true).into(),
+            lang.main_action(false).into(),
+            lang.main_action(false).into(),
+            lang.main_action(true).into(),
             lang.skip().into(),
             lang.reset().into(),
             lang.settings().into(),
@@ -470,8 +497,141 @@ impl rayui::App for Pocket {
     }
 }
 
+/// What the timer face shows, gathered once a frame.
+struct Face {
+    line: String,
+    clock: String,
+    tally: String,
+    toast: Option<String>,
+    /// The share of the phase still to go, from 1 at its start.
+    left: f32,
+    cycle: u8,
+    rounds: u8,
+}
+
+/// A leaf: a lens between `from` and `tip`, bowed through `control`.
+fn leaf(p: &mut Painter, from: (f32, f32), control: (f32, f32), tip: (f32, f32), width: f32, c: raylib_sys::Color) {
+    let steps = 22;
+    for step in 0..=steps {
+        let t = step as f32 / steps as f32;
+        let inv = 1.0 - t;
+        let x = inv * inv * from.0 + 2.0 * inv * t * control.0 + t * t * tip.0;
+        let y = inv * inv * from.1 + 2.0 * inv * t * control.1 + t * t * tip.1;
+        let r = (std::f32::consts::PI * t).sin() * width;
+        p.circle(x, y, r.max(0.5), c);
+    }
+}
+
+/// Paints the tomato: the leaves behind the fruit, the cream disc with its
+/// ticks, the wedge and hands for the time used, then the labels. Laid out
+/// from the body's own rectangle, so the handheld's 640×480 draws the same
+/// face smaller.
+fn draw_face(p: &mut Painter, r: Rect, face: &Face) {
+    let radius = (r.h * 0.445).min(r.w * 0.315);
+    let u = radius / 321.0;
+    let cream = rgb(0xFDF6EA);
+    let soft = rgba(0xFFF6EC, 0xC9);
+    let ink = rgb(0xA1171D);
+    let tick = rgb(0xC23A32);
+    let leaf_green = rgb(0x6DB63A);
+    let leaf_dark = rgb(0x5E9F2F);
+
+    let cx = r.x + r.w * 0.5;
+    let overhang = radius * 0.24;
+    let cy = r.y + overhang + radius;
+    let top = cy - radius;
+
+    // Two leaves bowing out and up, then the small middle one.
+    for side in [-1.0f32, 1.0] {
+        let from = (cx + side * 8.0 * u, top + 34.0 * u);
+        let control = (cx + side * 104.0 * u, top - 42.0 * u);
+        let tip = (cx + side * 168.0 * u, top - 52.0 * u);
+        leaf(p, from, control, tip, 36.0 * u, leaf_green);
+        let under = (control.0 - side * 4.0 * u, control.1 + 30.0 * u);
+        leaf(p, from, under, (tip.0, tip.1 + 18.0 * u), 22.0 * u, leaf_dark);
+    }
+    leaf(p, (cx, top + 40.0 * u), (cx, top - 18.0 * u), (cx, top - 34.0 * u), 13.0 * u, leaf_green);
+
+    // The fruit, lit from the middle.
+    for step in 0..=10 {
+        let t = step as f32 / 10.0;
+        let shade = (0xF0 + (t * 14.0) as u32) << 16 | (0xDF + (t * 26.0) as u32) << 8 | (0xC9 + (t * 33.0) as u32);
+        p.circle(cx, cy, radius * (1.0 - t * 0.88), rgb(shade));
+    }
+    // The stem's point over the fruit.
+    p.triangle((cx - 28.0 * u, top + 22.0 * u), (cx + 28.0 * u, top + 22.0 * u), (cx, top + 76.0 * u), leaf_dark);
+    p.triangle((cx - 16.0 * u, top + 24.0 * u), (cx + 16.0 * u, top + 24.0 * u), (cx, top + 54.0 * u), leaf_green);
+
+    // Twelve ticks, the quarters longer and thicker.
+    for index in 0..12 {
+        let quarter = index % 3 == 0;
+        let deg = index as f32 * 30.0 - 90.0;
+        let (sin, cos) = deg.to_radians().sin_cos();
+        let out = radius * if quarter { 0.925 } else { 0.885 };
+        let inside = radius * if quarter { 0.805 } else { 0.825 };
+        let thick = if quarter { 15.0 * u } else { 10.0 * u };
+        let (x1, y1) = (cx + cos * out, cy + sin * out);
+        let (x2, y2) = (cx + cos * inside, cy + sin * inside);
+        p.line(x1, y1, x2, y2, thick, tick);
+        p.circle(x1, y1, thick / 2.0, tick);
+        p.circle(x2, y2, thick / 2.0, tick);
+    }
+
+    // The wedge of time used, from twelve o'clock round to the minute hand.
+    let used = (1.0 - face.left).clamp(0.0, 1.0);
+    let sweep = used * 360.0;
+    let pink = rgba(0xEE8C87, 0x9A);
+    let reach = radius * 0.615;
+    let steps = ((sweep / 1.5).ceil() as i32).max(1);
+    let mut from = -90.0f32;
+    for step in 1..=steps {
+        let to = -90.0 + sweep * step as f32 / steps as f32;
+        let (s1, c1) = from.to_radians().sin_cos();
+        let (s2, c2) = to.to_radians().sin_cos();
+        p.triangle((cx, cy), (cx + c1 * reach, cy + s1 * reach), (cx + c2 * reach, cy + s2 * reach), pink);
+        from = to;
+    }
+
+    // The hour hand stays at twelve; the minute hand shows the time used.
+    let (hsin, hcos) = (-90.0f32).to_radians().sin_cos();
+    let (hx, hy) = (cx + hcos * radius * 0.435, cy + hsin * radius * 0.435);
+    p.line(cx, cy, hx, hy, 27.0 * u, ink);
+    p.circle(hx, hy, 13.5 * u, ink);
+    let (msin, mcos) = (-90.0f32 + sweep).to_radians().sin_cos();
+    let (mx, my) = (cx + mcos * radius * 0.69, cy + msin * radius * 0.69);
+    p.line(cx, cy, mx, my, 27.0 * u, ink);
+    p.circle(mx, my, 13.5 * u, ink);
+    p.circle(cx, cy, 30.0 * u, rgb(0xE32219));
+    p.circle(cx, cy, 19.0 * u, rgb(0xF4302A));
+
+    // The labels on the red, left of the fruit.
+    p.text(&face.line, r.x + 2.0, r.y + 24.0 * u, 30.0 * u, Weight::Regular, soft);
+    p.text(&face.clock, r.x + 2.0, r.y + 58.0 * u, 96.0 * u, Weight::Regular, cream);
+    if let Some(toast) = &face.toast {
+        p.text(toast, r.x + 4.0, r.y + 156.0 * u, 21.0 * u, Weight::Regular, rgba(0xFFF6EC, 0xB0));
+    }
+
+    // The set's dots and today's tally, bottom left.
+    let dots_y = r.y + r.h - 74.0 * u;
+    for index in 0..face.rounds {
+        let filled = index < face.cycle;
+        p.circle(
+            r.x + 6.0 + index as f32 * 33.0 * u,
+            dots_y,
+            7.0 * u,
+            if filled { rgba(0xFFF6EC, 0xF0) } else { rgba(0xFFF6EC, 0x59) },
+        );
+    }
+    p.text(&face.tally, r.x + 2.0, r.y + r.h - 48.0 * u, 30.0 * u, Weight::Regular, cream);
+}
+
 fn main() {
     rayui::run(Pocket::new());
+}
+
+/// The cream of the fruit, used for text on the red.
+const fn cream() -> raylib_sys::Color {
+    rgb(0xFFF6EC)
 }
 
 fn parse_phase(name: &str) -> Option<Phase> {

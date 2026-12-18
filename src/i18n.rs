@@ -36,14 +36,28 @@ impl Lang {
     }
 
     /// The label of the main button.
-    pub fn main_action(self, running: bool, finished: bool) -> &'static str {
-        match (self, running, finished) {
-            (Lang::En, true, _) => "Pause",
-            (Lang::En, false, true) => "Continue",
-            (Lang::En, false, false) => "Start",
-            (Lang::Zh, true, _) => "暂停",
-            (Lang::Zh, false, true) => "继续",
-            (Lang::Zh, false, false) => "开始",
+    pub fn main_action(self, running: bool) -> &'static str {
+        match (self, running) {
+            (Lang::En, true) => "Pause",
+            (Lang::En, false) => "Start",
+            (Lang::Zh, true) => "暂停",
+            (Lang::Zh, false) => "开始",
+        }
+    }
+
+    /// The line above the digits once a focus session has ended.
+    pub fn did_focus(self, done: u8, rounds: u8) -> String {
+        match self {
+            Lang::En => format!("Focus {done}/{rounds} done, break"),
+            Lang::Zh => format!("专注 {done}/{rounds} 完成，休息"),
+        }
+    }
+
+    /// The line above the digits once a break has ended.
+    pub fn did_break(self) -> &'static str {
+        match self {
+            Lang::En => "Break done, back to focus",
+            Lang::Zh => "休息完成，继续专注",
         }
     }
 
