@@ -16,7 +16,7 @@ packaging, assets, or `gizlet.toml`.
 | `./scripts/dev.sh run` | Runs the desktop prototype with keyboard and controller input. |
 | `./scripts/dev.sh build` | Builds the desktop binary with `Cargo.lock`. |
 | `./scripts/dev.sh test` | Runs the unit tests for the countdown, the lengths, the chime, the save file, the day rollover and the saved tally. |
-| `./scripts/dev.sh package` | Writes the `.gzl` packages declared in `gizlet.toml` to `dist/` |
+| `./scripts/dev.sh package [TARGET...]` | Writes the `.gzl` packages declared in `gizlet.toml` to `dist/`; no target builds the Gizlet OS package, `aarch64-apple-darwin x86_64-apple-darwin` build the macOS ones on a Mac. |
 | `./scripts/dev.sh shots` | Re-renders `store/s1..s5.png` at 1024×768 on a host with a display. |
 
 ## Gizlet rules
@@ -27,7 +27,7 @@ packaging, assets, or `gizlet.toml`.
 - Read the keyboard and controllers through rayui, which uses gizlet/device-input and applies the player's mapping everywhere. Do not add a key table of the app's own.
 - Keep `src/timer.rs` and `src/settings.rs` free of window and file code, and take every end-of-phase sound from `src/chime.rs` rather than a shipped audio file.
 - Keep personal state under `GIZLET_SAVE_DIR` — the tally, the chosen lengths and the history live in `pomodoro-pocket.save` there; keep the `v2` format readable and the first format loading. Choose localized text from `GIZLET_LANG`; every string goes through `src/i18n.rs`.
-- This version ships the handheld package only. If a `wasm32-unknown-emscripten` package is added, keep `src/timer.rs` free of platform code and test the page per gizlet/skill's distribution guide.
+- This version ships the handheld package and the two macOS `full` packages (Apple silicon and Intel); CI builds macOS on `macos-26`. Desktop builds leave out the `gizlet-os` feature, so keep handheld-only code behind it. If a `wasm32-unknown-emscripten` package is added, keep `src/timer.rs` free of platform code and test the page per gizlet/skill's distribution guide.
 - Ship only code and assets the project may redistribute. Record each third-party asset in `ASSETS.md` and keep the license notices of copied code.
 - Keep `README.md` and this file current when commands, controls, structure, or rules change.
 

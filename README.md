@@ -32,8 +32,11 @@ own component set, so colors, type and controls match the Launcher.
   folder, and the tally starts again at zero on a new local day.
 - **B** asks before leaving, and pauses the countdown.
 
-Not in this version: a browser build (this one is packaged for the handheld
-only; see [Distribution](#distribution)).
+It runs in **Gizlet for macOS** too, on Apple silicon and on Intel (through
+Rosetta), from the same source and the same save format.
+
+Not in this version: a browser build (this one is packaged for the handheld and
+the desktop Launchers only; see [Distribution](#distribution)).
 
 ## Controls
 
@@ -94,12 +97,17 @@ That is how the screenshots and the scripted checks reach a state without waitin
 
 ## Distribution
 
-The Gizlet OS package (`aarch64-unknown-linux-gnu`, `tier = "lite"`) is what the
-Store installs. Every push to `main` publishes the development release
-`0.2.0-dev.<run>`; the tag `v0.2.0` on `main` publishes the stable release.
+The Store installs the Gizlet OS package (`aarch64-unknown-linux-gnu`,
+`tier = "lite"`) on the handheld and the two macOS packages
+(`aarch64-apple-darwin` and `x86_64-apple-darwin`, `tier = "full"`) in Gizlet
+for macOS, which asks for `full` first and falls back to Intel under Rosetta.
+`./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin` builds both
+on a Mac; CI does it on `macos-26`. Every push to `main` publishes the
+development release `0.2.0-dev.<run>`; the tag `v0.2.0` on `main` publishes the
+stable release.
 
-No browser package yet: this version ships the handheld build only, so the
-Store's **Play online** stays off. The countdown is pure Rust with no device
+No browser package yet: this version ships the handheld build and the macOS
+packages, so the Store's **Play online** stays off. The countdown is pure Rust with no device
 dependency, so a `wasm32-unknown-emscripten` package can be added later without
 touching the game logic.
 

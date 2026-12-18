@@ -27,6 +27,16 @@ target = "aarch64-unknown-linux-gnu"
 tier = "lite"
 entry = "bin/pomodoro-pocket"
 
+[[packages]]
+target = "aarch64-apple-darwin"
+tier = "full"
+entry = "bin/pomodoro-pocket"
+
+[[packages]]
+target = "x86_64-apple-darwin"
+tier = "full"
+entry = "bin/pomodoro-pocket"
+
 [[controls]]
 button = "dpad"
 action = "Move between the rows, left and right change a value"
