@@ -79,6 +79,7 @@ impl Timer {
     }
 
     /// The share of the phase still to go, from 1 at its start to 0 at its end.
+    #[cfg(test)]
     pub fn left(&self) -> f32 {
         (self.remaining / self.duration(self.phase)).clamp(0.0, 1.0) as f32
     }

@@ -10,6 +10,7 @@
 | Gizlet Sans | supplied by Gizlet OS at run time, not shipped | — | — |
 | `scripts/pack.py`, `scripts/zig-cc`, the `package.sh` device path | adapted from gizlet/overeaten | MIT, Copyright (c) 2026 gizlet | this table |
 | `store/icon.png`, `store/cover.png` | drawn for this project | same as the project (MIT) | — |
-| `store/s1.png`–`store/s4.png` | screenshots of this app at 1024×768 | same as the project (MIT) | — |
+| `BG.png`, the tomato the timer face is drawn on | drawn for this project, embedded in the program | same as the project (MIT) | — |
+| `store/s1.png`–`store/s5.png` | screenshots of this app at 1024×768 | same as the project (MIT) | — |
 
 No third-party game art, music or sound effects are included.

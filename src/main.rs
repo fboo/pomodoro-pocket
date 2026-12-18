@@ -12,6 +12,7 @@ mod timer;
 use chime::Chime;
 use i18n::Lang;
 use rayui::geom::Rect;
+use rayui::images::{Fit, ImageSource, Key};
 use rayui::paint::Painter;
 use rayui::prelude::*;
 use rayui::theme::{alpha, rgb, rgba, ColorScheme, TextStyle, Theme};
@@ -156,7 +157,7 @@ impl Pocket {
             clock: timer.clock(),
             tally: lang.today(timer.today),
             toast: self.toast.clone(),
-            left: timer.left(),
+            seconds: timer.display_seconds() as u32,
             cycle: timer.cycle,
             rounds: timer.settings.rounds,
         };
@@ -313,10 +314,10 @@ impl rayui::App for Pocket {
             return Theme::with_colors(ColorScheme::dark().with_primary(rgb(0xc0453b)));
         }
         let mut colors = ColorScheme::dark();
-        colors.background_top = rgb(0xC94A41);
-        colors.background_bottom = rgb(0xB93A34);
+        colors.background_top = rgb(0xC54132);
+        colors.background_bottom = rgb(0xC54132);
         colors.surface = rgb(0x8E2C27);
-        colors.surface_variant = rgb(0xA03A33);
+        colors.surface_variant = rgb(0xC54132);
         colors.outline = rgba(0xFFF6EC, 0x66);
         colors.on_surface = cream();
         colors.on_surface_variant = rgba(0xFFF6EC, 0xD0);
@@ -503,73 +504,65 @@ struct Face {
     clock: String,
     tally: String,
     toast: Option<String>,
-    /// The share of the phase still to go, from 1 at its start.
-    left: f32,
+    /// Seconds left in the phase; the minute hand sits at their minute mark.
+    seconds: u32,
     cycle: u8,
     rounds: u8,
 }
 
-/// A leaf: a lens between `from` and `tip`, bowed through `control`.
-fn leaf(p: &mut Painter, from: (f32, f32), control: (f32, f32), tip: (f32, f32), width: f32, c: raylib_sys::Color) {
-    let steps = 22;
-    for step in 0..=steps {
-        let t = step as f32 / steps as f32;
-        let inv = 1.0 - t;
-        let x = inv * inv * from.0 + 2.0 * inv * t * control.0 + t * t * tip.0;
-        let y = inv * inv * from.1 + 2.0 * inv * t * control.1 + t * t * tip.1;
-        let r = (std::f32::consts::PI * t).sin() * width;
-        p.circle(x, y, r.max(0.5), c);
-    }
-}
+/// The tomato's face, as the background art draws it: the cream disc's centre
+/// and radius in the art's 1024×768 units.
+const FACE_X: f32 = 512.0;
+const FACE_Y: f32 = 376.0;
+const FACE_R: f32 = 320.0;
 
-/// Paints the tomato: the leaves behind the fruit, the cream disc with its
-/// ticks, the wedge and hands for the time used, then the labels. Laid out
-/// from the body's own rectangle, so the handheld's 640×480 draws the same
-/// face smaller.
+/// The tomato the dial is painted on, kept in the program so a package never
+/// has to find an asset file.
+static BACKGROUND: ImageSource = ImageSource::bytes("tomato-background", include_bytes!("../BG.png"));
+
+/// Paints the dial on the background art: twelve ticks, an hour hand fixed at
+/// twelve and the minute hand at the minutes left, turning back towards twelve
+/// as the phase runs out. The labels on the red go around it.
 fn draw_face(p: &mut Painter, r: Rect, face: &Face) {
-    let radius = (r.h * 0.445).min(r.w * 0.315);
-    let u = radius / 321.0;
-    let cream = rgb(0xFDF6EA);
+    // The art is letterboxed into the body, so the dial is measured through
+    // the same placement the image widget uses.
+    // The art covers the body: as wide as it or as tall as it, whichever is
+    // more, pinned to the top so only the red below the fruit is cropped.
+    let s = (r.w / 1024.0).max(r.h / 768.0);
+    let (w, h) = (1024.0 * s, 768.0 * s);
+    let x = r.x + (r.w - w) / 2.0;
+    let y = r.y;
+    let u = s;
+    let key = Key::new(&BACKGROUND, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    if let Some(tex) = p.images.get(&key) {
+        p.texture(tex, x, y, w, h, rgb(0xffffff));
+    }
+    // The page paints a glow over its background; paint the same one over the
+    // art, so the body's edge is not a line across the top.
+    let (screen_w, screen_h) = viewport();
+    p.circle_gradient(
+        screen_w * 0.5,
+        -screen_h * 0.15,
+        screen_h.max(screen_w * 0.6) * 0.95,
+        rgba(0xFFF6EC, 0x17),
+        rgba(0xFFF6EC, 0x00),
+    );
+    let cream = rgb(0xFFF6EC);
     let soft = rgba(0xFFF6EC, 0xC9);
     let ink = rgb(0xA1171D);
     let tick = rgb(0xC23A32);
-    let leaf_green = rgb(0x6DB63A);
-    let leaf_dark = rgb(0x5E9F2F);
-
-    let cx = r.x + r.w * 0.5;
-    let overhang = radius * 0.24;
-    let cy = r.y + overhang + radius;
-    let top = cy - radius;
-
-    // Two leaves bowing out and up, then the small middle one.
-    for side in [-1.0f32, 1.0] {
-        let from = (cx + side * 8.0 * u, top + 34.0 * u);
-        let control = (cx + side * 104.0 * u, top - 42.0 * u);
-        let tip = (cx + side * 168.0 * u, top - 52.0 * u);
-        leaf(p, from, control, tip, 36.0 * u, leaf_green);
-        let under = (control.0 - side * 4.0 * u, control.1 + 30.0 * u);
-        leaf(p, from, under, (tip.0, tip.1 + 18.0 * u), 22.0 * u, leaf_dark);
-    }
-    leaf(p, (cx, top + 40.0 * u), (cx, top - 18.0 * u), (cx, top - 34.0 * u), 13.0 * u, leaf_green);
-
-    // The fruit, lit from the middle.
-    for step in 0..=10 {
-        let t = step as f32 / 10.0;
-        let shade = (0xF0 + (t * 14.0) as u32) << 16 | (0xDF + (t * 26.0) as u32) << 8 | (0xC9 + (t * 33.0) as u32);
-        p.circle(cx, cy, radius * (1.0 - t * 0.88), rgb(shade));
-    }
-    // The stem's point over the fruit.
-    p.triangle((cx - 28.0 * u, top + 22.0 * u), (cx + 28.0 * u, top + 22.0 * u), (cx, top + 76.0 * u), leaf_dark);
-    p.triangle((cx - 16.0 * u, top + 24.0 * u), (cx + 16.0 * u, top + 24.0 * u), (cx, top + 54.0 * u), leaf_green);
+    let cx = x + FACE_X * s;
+    let cy = y + FACE_Y * s;
+    let radius = FACE_R * s;
 
     // Twelve ticks, the quarters longer and thicker.
     for index in 0..12 {
         let quarter = index % 3 == 0;
         let deg = index as f32 * 30.0 - 90.0;
         let (sin, cos) = deg.to_radians().sin_cos();
-        let out = radius * if quarter { 0.925 } else { 0.885 };
-        let inside = radius * if quarter { 0.805 } else { 0.825 };
-        let thick = if quarter { 15.0 * u } else { 10.0 * u };
+        let out = radius * 0.705;
+        let inside = radius * if quarter { 0.575 } else { 0.60 };
+        let thick = if quarter { 15.0 * u } else { 9.0 * u };
         let (x1, y1) = (cx + cos * out, cy + sin * out);
         let (x2, y2) = (cx + cos * inside, cy + sin * inside);
         p.line(x1, y1, x2, y2, thick, tick);
@@ -577,32 +570,19 @@ fn draw_face(p: &mut Painter, r: Rect, face: &Face) {
         p.circle(x2, y2, thick / 2.0, tick);
     }
 
-    // The wedge of time used, from twelve o'clock round to the minute hand.
-    let used = (1.0 - face.left).clamp(0.0, 1.0);
-    let sweep = used * 360.0;
-    let pink = rgba(0xEE8C87, 0x9A);
-    let reach = radius * 0.615;
-    let steps = ((sweep / 1.5).ceil() as i32).max(1);
-    let mut from = -90.0f32;
-    for step in 1..=steps {
-        let to = -90.0 + sweep * step as f32 / steps as f32;
-        let (s1, c1) = from.to_radians().sin_cos();
-        let (s2, c2) = to.to_radians().sin_cos();
-        p.triangle((cx, cy), (cx + c1 * reach, cy + s1 * reach), (cx + c2 * reach, cy + s2 * reach), pink);
-        from = to;
-    }
-
-    // The hour hand stays at twelve; the minute hand shows the time used.
-    let (hsin, hcos) = (-90.0f32).to_radians().sin_cos();
-    let (hx, hy) = (cx + hcos * radius * 0.435, cy + hsin * radius * 0.435);
-    p.line(cx, cy, hx, hy, 27.0 * u, ink);
-    p.circle(hx, hy, 13.5 * u, ink);
-    let (msin, mcos) = (-90.0f32 + sweep).to_radians().sin_cos();
-    let (mx, my) = (cx + mcos * radius * 0.69, cy + msin * radius * 0.69);
-    p.line(cx, cy, mx, my, 27.0 * u, ink);
-    p.circle(mx, my, 13.5 * u, ink);
-    p.circle(cx, cy, 30.0 * u, rgb(0xE32219));
-    p.circle(cx, cy, 19.0 * u, rgb(0xF4302A));
+    // The hour hand stays at twelve; the minute hand is the time left, at its
+    // minute mark, so it walks back to twelve as the phase ends.
+    let hour = radius * 0.40;
+    p.line(cx, cy, cx, cy - hour, 26.0 * u, ink);
+    p.circle(cx, cy - hour, 13.0 * u, ink);
+    let deg = face.seconds as f32 / 10.0;
+    let (msin, mcos) = (deg - 90.0).to_radians().sin_cos();
+    let minute = radius * 0.56;
+    let (mx, my) = (cx + mcos * minute, cy + msin * minute);
+    p.line(cx, cy, mx, my, 24.0 * u, ink);
+    p.circle(mx, my, 12.0 * u, ink);
+    p.circle(cx, cy, 28.0 * u, rgb(0xE32219));
+    p.circle(cx, cy, 17.0 * u, rgb(0xF4302A));
 
     // The labels on the red, left of the fruit.
     p.text(&face.line, r.x + 2.0, r.y + 24.0 * u, 30.0 * u, Weight::Regular, soft);
