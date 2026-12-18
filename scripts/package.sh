@@ -39,4 +39,6 @@ binary=pomodoro-pocket
 [ "$target" != x86_64-pc-windows-msvc ] || binary=pomodoro-pocket.exe
 cp "target/$target/release/$binary" "$out/bin/$binary"
 cp LICENSE "$out/licenses/pomodoro-pocket-MIT.txt"
+# The countdown is set in Space Grotesk, embedded in the program.
+cp fonts/SpaceGrotesk-OFL.txt "$out/licenses/SpaceGrotesk-OFL.txt"
 "$python" scripts/pack.py "$out" "$target"

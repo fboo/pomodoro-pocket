@@ -4,6 +4,7 @@
 //! profile's save folder.
 
 mod chime;
+mod glyphs;
 mod i18n;
 mod settings;
 mod store;
@@ -158,6 +159,7 @@ impl Pocket {
         let lang = self.lang;
         let timer = &self.timer;
         let (width, _) = viewport();
+        let u = width / 1024.0;
 
         let face = Face {
             title: self.lang.title().to_string(),
@@ -165,53 +167,52 @@ impl Pocket {
             line: self.face_line(),
             clock: timer.clock(),
             tally: lang.today(timer.today),
-            toast: self.toast.clone(),
             seconds: timer.display_seconds() as u32,
             cycle: timer.cycle,
             rounds: timer.settings.rounds,
+            labels: [
+                lang.main_action(timer.running).to_string(),
+                lang.skip().to_string(),
+                lang.reset().to_string(),
+                lang.settings().to_string(),
+                lang.stats().to_string(),
+            ],
         };
         let art = custom(move |p, r, _| draw_face(p, r, &face)).fill();
 
-        let button_w = (width * 0.0855).clamp(64.0, 108.0);
-        let button_h = (width * 0.0588).clamp(44.0, 74.0);
-        let label = TextStyle::new((width * 0.0267).clamp(16.0, 32.0), Weight::Regular);
-        let buttons = column([
-            button(lang.main_action(timer.running))
-                .button_style(ButtonStyle::Filled)
+        // Five capsules on the red, at the mocks' place and size: the first one
+        // filled with the cream and lettered in the page's red, the other four
+        // outlined, their lettering painted into the art so it can carry the
+        // mocks' faded cream.
+        let label = TextStyle::new(BUTTON_TEXT * u, Weight::Regular);
+        let button = |text: &str| {
+            button(text)
                 .text_style(label)
-                .height(Size::Fixed(button_h))
+                .width(Size::Fixed(BUTTON_W * u))
+                .height(Size::Fixed(BUTTON_H * u))
+        };
+        // The column starts at the mocks' first capsule; the body already sits
+        // below the page's top bar and its own padding.
+        let top = BUTTON_TOP * u - self.theme().density.top_bar - 4.0;
+        // Five empty capsules: the cream one and every label are painted into
+        // the art, so all five are lettered at the mocks' size and colour.
+        let buttons = column([
+            button("")
+                .button_style(ButtonStyle::Outlined)
                 .autofocus()
                 .on_press(Msg::Toggle),
-            button(lang.skip())
-                .button_style(ButtonStyle::Outlined)
-                .text_style(label)
-                .height(Size::Fixed(button_h))
-                .on_press(Msg::Skip),
-            button(lang.reset())
-                .button_style(ButtonStyle::Outlined)
-                .text_style(label)
-                .height(Size::Fixed(button_h))
-                .on_press(Msg::Reset),
-            button(lang.settings())
-                .button_style(ButtonStyle::Outlined)
-                .text_style(label)
-                .height(Size::Fixed(button_h))
-                .on_press(Msg::OpenLengths),
-            button(lang.stats())
-                .button_style(ButtonStyle::Outlined)
-                .text_style(label)
-                .height(Size::Fixed(button_h))
-                .on_press(Msg::OpenWeek),
+            button("").button_style(ButtonStyle::Outlined).on_press(Msg::Skip),
+            button("").button_style(ButtonStyle::Outlined).on_press(Msg::Reset),
+            button("").button_style(ButtonStyle::Outlined).on_press(Msg::OpenLengths),
+            button("").button_style(ButtonStyle::Outlined).on_press(Msg::OpenWeek),
         ])
-        .gap((width * 0.0185).max(10.0))
-        .width(Size::Fixed(button_w))
+        .gap(BUTTON_GAP * u)
+        .width(Size::Fixed(BUTTON_W * u))
         .fill_height()
-        .justify(Justify::Center);
+        .justify(Justify::Start)
+        .padding(Insets { top, ..Insets::ZERO });
 
-        let side = row([buttons])
-            .justify(Justify::End)
-            .padding(Insets { right: width * 0.03, ..Insets::ZERO })
-            .fill();
+        let side = row([buttons]).justify(Justify::End).fill();
 
         stack([art, side]).fill().into()
     }
@@ -327,15 +328,19 @@ impl rayui::App for Pocket {
         colors.background_bottom = rgb(0xC54132);
         colors.surface = rgb(0x8E2C27);
         colors.surface_variant = rgb(0xC54132);
-        colors.outline = rgba(0xFFF6EC, 0x66);
+        colors.outline = rgba(0xFFF6EC, 0x40);
         colors.on_surface = cream();
         colors.on_surface_variant = rgba(0xFFF6EC, 0xD0);
         colors.faint = rgba(0xFFF6EC, 0x73);
         colors.primary = cream();
         colors.primary_bright = rgb(0xFFFFFF);
-        colors.on_primary = rgb(0xB23A33);
+        colors.on_primary = rgb(0xC54132);
         colors.success = cream();
-        Theme::with_colors(colors)
+        let mut theme = Theme::with_colors(colors);
+        // The capsules' lettering, as the mocks set it.
+        theme.typography.label =
+            TextStyle::new(BUTTON_TEXT * viewport().0 / 1024.0, Weight::Regular);
+        theme
     }
 
     fn seed_text(&self) -> Vec<String> {
@@ -413,7 +418,11 @@ impl rayui::App for Pocket {
             Screen::Lengths => lang.settings(),
             Screen::Week => lang.stats(),
         };
-        let page = page(title).body(body).on_back(back);
+        let mut page = page(title).body(body).on_back(back);
+        if self.screen == Screen::Timer {
+            // The capsules sit at the mocks' right margin, 60 of 1024.
+            page = page.margin(60.0 * viewport().0 / 1024.0);
+        }
         if self.confirm_leave && self.screen == Screen::Timer {
             page.overlay(Some(
                 dialog(lang.leave_title(), lang.leave_body())
@@ -523,131 +532,229 @@ struct Face {
     line: String,
     clock: String,
     tally: String,
-    toast: Option<String>,
     /// Seconds left in the phase; the minute hand sits at their minute mark.
     seconds: u32,
     cycle: u8,
     rounds: u8,
+    /// The capsules' lettering, painted into the art: the action, then the
+    /// four that open and steer the day.
+    labels: [String; 5],
 }
 
-/// The tomato's face, as the background art draws it: the cream disc's centre
-/// and radius in the art's 1024×768 units.
-const FACE_X: f32 = 512.0;
-const FACE_Y: f32 = 376.0;
-const FACE_R: f32 = 320.0;
+// The mocks' 1024 × 768 measurements, in their own pixels: everything on the
+// timer is placed from them, so the screen matches the drawings.
+
+/// The tomato art, drawn a little larger than the file and shifted up, so its
+/// cream disc sits where the mocks put it: the file's fruit is smaller than the
+/// mocks' drawing of the same tomato.
+const ART_ZOOM: f32 = 1.152;
+const ART_X: f32 = -77.8;
+const ART_Y: f32 = -110.8;
+
+/// The cream disc of the art, in the mocks' pixels: the phase line and the
+/// countdown keep clear of it.
+const DISC_X: f32 = 512.0;
+const DISC_Y: f32 = 376.0;
+const DISC_R: f32 = 320.0;
+
+/// The clock's hub, its hands and the wash between them.
+const HUB_X: f32 = 512.5;
+const HUB_Y: f32 = 389.5;
+const HUB_R: f32 = 19.0;
+const HOUR_LEN: f32 = 132.0;
+const HOUR_W: f32 = 26.0;
+const MINUTE_LEN: f32 = 163.0;
+const MINUTE_W: f32 = 20.5;
+const SECTOR_R: f32 = 145.0;
+
+/// The twelve marks, clockwise from twelve: the angle each was drawn at, where
+/// the middle of each round end sits from the hub, and how thick it is. The
+/// mocks' marks were placed by hand, so they drift a degree or two off thirty. The mocks' marks were
+/// placed by hand, so they drift a degree or two off thirty.
+const TICKS: [(f32, f32, f32, f32); 12] = [
+    (0.0, 171.0, 199.0, 14.0),
+    (31.8, 184.0, 208.0, 8.0),
+    (61.3, 189.0, 214.0, 8.0),
+    (90.7, 188.5, 217.5, 13.0),
+    (120.4, 191.0, 217.0, 8.0),
+    (149.7, 192.0, 215.0, 8.0),
+    (180.3, 189.5, 216.5, 13.0),
+    (210.9, 193.0, 216.0, 8.0),
+    (239.8, 193.0, 218.0, 8.0),
+    (269.3, 190.5, 219.5, 13.0),
+    (298.5, 189.0, 215.0, 8.0),
+    (327.7, 184.0, 208.0, 8.0),
+];
+
+/// Where the labels sit, from the mocks' ink boxes.
+const TITLE_X: f32 = 62.0;
+const TITLE_CY: f32 = 48.5;
+const TITLE_SIZE: f32 = 30.0;
+const PHASE_X: f32 = 60.0;
+const PHASE_CY: f32 = 132.0;
+const PHASE_SIZE: f32 = 39.0;
+/// The countdown's ink box, which its own typeface is placed on.
+const CLOCK_X: f32 = 63.0;
+const CLOCK_TOP: f32 = 160.0;
+const CLOCK_SIZE: f32 = 85.0;
+/// The mocks set the countdown a little tighter than the face's own spacing.
+const CLOCK_SPACING: f32 = -0.035;
+const DOTS_X: f32 = 70.5;
+const DOTS_Y: f32 = 626.5;
+const DOT_GAP: f32 = 30.0;
+const DOT_R: f32 = 5.0;
+const TALLY_X: f32 = 61.0;
+const TALLY_CY: f32 = 663.5;
+const TALLY_SIZE: f32 = 37.0;
+/// The hour in the top right corner, right-aligned where the mocks end it.
+const HOUR_RIGHT: f32 = 963.0;
+const HOUR_CY: f32 = 48.5;
+const HOUR_SIZE: f32 = 27.5;
+/// The mocks set the hour a touch wider than the face's own spacing.
+const HOUR_SPACING: f32 = 0.05;
+
+/// The capsules on the right, from the mocks: 100 × 60 with 27 between.
+const BUTTON_X: f32 = 864.0;
+const BUTTON_TOP: f32 = 185.0;
+const BUTTON_W: f32 = 100.0;
+const BUTTON_H: f32 = 60.0;
+const BUTTON_GAP: f32 = 27.0;
+const BUTTON_TEXT: f32 = 50.0;
 
 /// The tomato the dial is painted on, kept in the program so a package never
 /// has to find an asset file.
 static BACKGROUND: ImageSource = ImageSource::bytes("tomato-background", include_bytes!("../BG.png"));
 
-/// Paints the dial on the background art: twelve ticks, an hour hand fixed at
-/// twelve and the minute hand at the minutes left, turning back towards twelve
-/// as the phase runs out. The labels on the red go around it.
-fn draw_face(p: &mut Painter, r: Rect, face: &Face) {
-    // The art covers the whole window from its top left corner, under the title
-    // and the hint bar too, so nothing of the page's own background shows. A
-    // window wider or taller than 4:3 crops the art evenly on both sides; the
-    // fruit stays centred and uncut.
+/// Paints the dial on the background art: twelve marks, an hour hand fixed at
+/// twelve and the minute hand at the minutes left, the wash between them
+/// turning back towards twelve as the phase runs out. The labels on the red go
+/// around it.
+fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
+    // The mocks are drawn on 1024 × 768; every measurement below is in those
+    // pixels and lands here through `at`, which keeps the picture centred when
+    // the window is not 4:3.
     let (screen_w, screen_h) = viewport();
     let s = (screen_w / 1024.0).max(screen_h / 768.0);
-    let (w, h) = (1024.0 * s, 768.0 * s);
-    let x = (screen_w - w) / 2.0;
-    let y = (screen_h - h) / 2.0;
+    let ox = (screen_w - 1024.0 * s) / 2.0;
+    let oy = (screen_h - 768.0 * s) / 2.0;
+    let at = |x: f32, y: f32| (ox + x * s, oy + y * s);
+
+    let w = 1024.0 * ART_ZOOM * s;
+    let h = 768.0 * ART_ZOOM * s;
+    let (ax, ay) = at(ART_X, ART_Y);
     let key = Key::new(&BACKGROUND, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
     if let Some(tex) = p.images.get(&key) {
-        p.texture(tex, x, y, w, h, rgb(0xffffff));
+        p.texture(tex, ax, ay, w, h, rgb(0xffffff));
     }
-    // Labels keep their own scale: the art's, taken from the body, would grow
-    // them along with the fruit.
-    let u = (r.w / 1024.0).max(r.h / 768.0);
 
-    let cream = rgb(0xFFF6EC);
-    let soft = rgba(0xFFF6EC, 0xC9);
-    let ink = rgb(0xA1171D);
-    let tick = rgb(0xC23A32);
-    let cx = x + FACE_X * s;
-    let cy = y + FACE_Y * s;
-    let radius = FACE_R * s;
+    let cream = rgb(0xFEF8E9);
+    // The top bar and the phase name are a shade less bright than the countdown
+    // in the mocks, the phase name much fainter.
+    let header = rgb(0xFAEFED);
+    let phase_ink = rgba(0xFEF8E9, 0x90);
+    let page_red = rgb(0xC54132);
+    let hand = rgb(0xBA0000);
+    let mark = rgb(0xC33A2E);
+    let (cx, cy) = at(HUB_X, HUB_Y);
 
-    // Eleven ticks, the quarters longer and thicker. The art's calyx already
-    // covers twelve, so no tick goes there.
-    for index in 1..12 {
-        let quarter = index % 3 == 0;
-        let deg = index as f32 * 30.0 - 90.0;
+    for (deg, inner, outer, thick) in TICKS {
         let (sin, cos) = deg.to_radians().sin_cos();
-        // The ring sits well inside the cream, under the leaves at twelve.
-        let out = radius * if quarter { 0.655 } else { 0.635 };
-        let inside = radius * if quarter { 0.47 } else { 0.50 };
-        let thick = if quarter { 14.0 * s } else { 8.0 * s };
-        let (x1, y1) = (cx + cos * out, cy + sin * out);
-        let (x2, y2) = (cx + cos * inside, cy + sin * inside);
-        p.line(x1, y1, x2, y2, thick, tick);
-        p.circle(x1, y1, thick / 2.0, tick);
-        p.circle(x2, y2, thick / 2.0, tick);
+        let (x1, y1) = (cx + sin * inner * s, cy - cos * inner * s);
+        let (x2, y2) = (cx + sin * outer * s, cy - cos * outer * s);
+        p.line(x1, y1, x2, y2, thick * s, mark);
+        p.circle(x1, y1, thick * s / 2.0, mark);
+        p.circle(x2, y2, thick * s / 2.0, mark);
     }
 
-    // The hour hand stays at twelve; the minute hand is the time left, at its
-    // minute mark, so it walks back to twelve as the phase ends.
-    let hour = radius * 0.42;
-    p.line(cx, cy, cx, cy - hour, 26.0 * s, ink);
-    p.circle(cx, cy - hour, 13.0 * s, ink);
-    let deg = face.seconds as f32 / 10.0;
-    let (msin, mcos) = (deg - 90.0).to_radians().sin_cos();
-    let minute = radius * 0.66;
-    let (mx, my) = (cx + mcos * minute, cy + msin * minute);
-    p.line(cx, cy, mx, my, 24.0 * s, ink);
-    p.circle(mx, my, 12.0 * s, ink);
-    p.circle(cx, cy, 28.0 * s, rgb(0xE32219));
-    p.circle(cx, cy, 17.0 * s, rgb(0xF4302A));
-
-    // The labels on the red, left of the fruit. The clock takes the widest size
-    // that still clears the fruit's edge at the height of its lowest row, so a
-    // longer time never runs into the cream.
-    p.text(&face.line, r.x + 2.0, r.y + 24.0 * u, 30.0 * u, Weight::Regular, soft);
-    let want = 96.0 * u;
-    let clock_top = r.y + 58.0 * u;
-    let reach = radius * radius - (clock_top + want - cy) * (clock_top + want - cy);
-    let room = (cx - reach.max(0.0).sqrt() - (r.x + 2.0) - 12.0 * u).max(40.0 * u);
-    let measured = p.measure(&face.clock, want, Weight::Regular);
-    let clock_size = if measured > room { (want * room / measured).max(40.0 * u) } else { want };
-    let clock_top = clock_top + want - clock_size;
-    p.text(&face.clock, r.x + 2.0, clock_top, clock_size, Weight::Regular, cream);
-    if let Some(toast) = &face.toast {
-        p.text(toast, r.x + 4.0, r.y + 156.0 * u, 21.0 * u, Weight::Regular, rgba(0xFFF6EC, 0xB0));
+    // The wash runs from twelve, clockwise, to the minute hand, and closes into
+    // a full disc when the phase is set to a whole hour.
+    let deg = (face.seconds as f32 / 10.0) % 360.0;
+    if deg > 0.2 {
+        let wash = rgb(0xFEADA3);
+        let steps = (deg / 3.0).ceil() as i32;
+        let far = SECTOR_R * s;
+        for step in 0..steps {
+            let a = deg * step as f32 / steps as f32;
+            let b = deg * (step + 1) as f32 / steps as f32;
+            let (s0, c0) = a.to_radians().sin_cos();
+            let (s1, c1) = b.to_radians().sin_cos();
+            p.triangle(
+                (cx, cy),
+                (cx + s0 * far, cy - c0 * far),
+                (cx + s1 * far, cy - c1 * far),
+                wash,
+            );
+        }
     }
+
+    // The hour hand stands at twelve for the whole phase; the minute hand is the
+    // time left, so it walks back to twelve as the phase runs out.
+    p.line(cx, cy, cx, cy - HOUR_LEN * s, HOUR_W * s, hand);
+    p.circle(cx, cy - HOUR_LEN * s, HOUR_W * s / 2.0, hand);
+    let (msin, mcos) = deg.to_radians().sin_cos();
+    let (mx, my) = (cx + msin * MINUTE_LEN * s, cy - mcos * MINUTE_LEN * s);
+    p.line(cx, cy, mx, my, MINUTE_W * s, hand);
+    p.circle(mx, my, MINUTE_W * s / 2.0, hand);
+    p.circle(cx, cy, HUB_R * s, rgb(0xFF0000));
+
+    // The labels on the red, left of the fruit.
+    let (title_x, title_y) = at(TITLE_X, TITLE_CY);
+    p.text_mid(&face.title, title_x, title_y, TITLE_SIZE * s, Weight::Regular, header);
+    // The phase line lives on the red: it shrinks rather than run under the
+    // fruit, to where the disc's edge is at its height.
+    let (phase_x, phase_y) = at(PHASE_X, PHASE_CY);
+    let dy = DISC_Y - PHASE_CY;
+    let edge = DISC_X - (DISC_R * DISC_R - dy * dy).max(0.0).sqrt();
+    let room = (at(edge, 0.0).0 - phase_x - 3.0 * s).max(80.0 * s);
+    let want = PHASE_SIZE * s;
+    let measured = p.measure(&face.line, want, Weight::Regular);
+    let phase_size = if measured > room { want * room / measured } else { want };
+    p.text_mid(&face.line, phase_x, phase_y, phase_size, Weight::Regular, phase_ink);
+    let (clock_x, clock_y) = at(CLOCK_X, CLOCK_TOP);
+    glyphs::draw(p, &face.clock, clock_x, clock_y, CLOCK_SIZE * s, CLOCK_SPACING, cream);
 
     // The set's dots and today's tally, bottom left.
-    let dots_y = r.y + r.h - 74.0 * u;
     for index in 0..face.rounds {
+        let (dx, dy) = at(DOTS_X + index as f32 * DOT_GAP, DOTS_Y);
         let filled = index < face.cycle;
-        p.circle(
-            r.x + 6.0 + index as f32 * 33.0 * u,
-            dots_y,
-            7.0 * u,
-            if filled { rgba(0xFFF6EC, 0xF0) } else { rgba(0xFFF6EC, 0x59) },
+        p.circle(dx, dy, DOT_R * s, rgba(0xFEF8E9, if filled { 0xF0 } else { 0x4D }));
+    }
+    let (tally_x, tally_y) = at(TALLY_X, TALLY_CY);
+    p.text_mid(&face.tally, tally_x, tally_y, TALLY_SIZE * s, Weight::Regular, cream);
+
+    // The capsules: the first cream and lettered in the page's red, the rest
+    // outlined and lettered in the mocks' faded cream.
+    let (pill_x, pill_y) = at(BUTTON_X, BUTTON_TOP);
+    p.rect(pill_x, pill_y, BUTTON_W * s, BUTTON_H * s, BUTTON_H * s / 2.0, cream);
+    for (index, label) in face.labels.iter().enumerate() {
+        let (bx, by) = at(
+            BUTTON_X + BUTTON_W / 2.0,
+            BUTTON_TOP + index as f32 * (BUTTON_H + BUTTON_GAP) + BUTTON_H / 2.0,
+        );
+        let ink = if index == 0 { page_red } else { phase_ink };
+        p.text_center(label, bx, by, BUTTON_TEXT * s, Weight::Regular, ink);
+    }
+
+    // The art covers the page's own top bar, so the hour and the battery are put
+    // back on the red, right-aligned as the mocks have them.
+    let (hour_right, hour_cy) = at(HOUR_RIGHT, HOUR_CY);
+    let hour = face.status.time_text();
+    let hour_w = glyphs::draw_right(p, &hour, hour_right, hour_cy, HOUR_SIZE * s, HOUR_SPACING, header);
+    if let Some(battery) = &face.status.battery {
+        let height = 16.0 * s;
+        let right = hour_right - hour_w - 16.0 * s;
+        let tint = if battery.charging || battery.percent > 15 { header } else { rgb(0xFFC7BC) };
+        rayui::icons::battery(
+            p,
+            right - height * 2.0,
+            hour_cy,
+            height,
+            battery.percent,
+            battery.charging,
+            cream,
+            tint,
         );
     }
-    p.text(&face.tally, r.x + 2.0, r.y + r.h - 48.0 * u, 30.0 * u, Weight::Regular, cream);
-    // The art covers the page's own top bar, so its title, the hour and the
-    // battery are put back on the red, laid out as the bar lays them out.
-    let density = p.theme.density;
-    let headline = p.theme.text(Type::Headline);
-    let mid = density.top_bar * 0.5;
-    p.text_mid(&face.title, density.margin, mid, headline.size, headline.weight, cream);
-    let mut x = p.w - density.margin;
-    if let Some(battery) = &face.status.battery {
-        let h = 18.0;
-        x -= h * 2.0 + 6.0;
-        let tint = if battery.charging || battery.percent > 15 { cream } else { rgb(0xFFC7BC) };
-        rayui::icons::battery(p, x, mid, h, battery.percent, battery.charging, cream, tint);
-        let label = format!("{}%", battery.percent);
-        x -= p.measure(&label, 22.0, Weight::Regular) + 10.0;
-        p.text_mid(&label, x, mid, 22.0, Weight::Regular, soft);
-        x -= 24.0;
-    }
-    let hour = face.status.time_text();
-    x -= p.measure(&hour, 28.0, Weight::Display);
-    p.text_mid(&hour, x, mid, 28.0, Weight::Display, cream);
 }
 
 fn main() {

@@ -6,6 +6,7 @@
 | gizlet/device-input, through rayui: keyboard and controller mapping | dependency of rayui | MIT | shipped with rayui |
 | Inter | bundled by rayui | SIL Open Font License 1.1 | `licenses/Inter-OFL.txt` |
 | Space Grotesk | bundled by rayui | SIL Open Font License 1.1 | `licenses/SpaceGrotesk-OFL.txt` |
+| Space Grotesk, set for the countdown | `fonts/SpaceGrotesk.ttf`, embedded in the program | SIL Open Font License 1.1 | `licenses/SpaceGrotesk-OFL.txt` in each package, `fonts/SpaceGrotesk-OFL.txt` in the repository |
 | Droid Sans Fallback | bundled by rayui | Apache License 2.0 | `licenses/DroidSansFallback-LICENSE.txt` |
 | Gizlet Sans | supplied by Gizlet OS at run time, not shipped | — | — |
 | `scripts/pack.py`, `scripts/zig-cc`, the `package.sh` device path | adapted from gizlet/overeaten | MIT, Copyright (c) 2026 gizlet | this table |

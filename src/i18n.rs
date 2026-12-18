@@ -81,7 +81,7 @@ impl Lang {
                 1 => "1 session done today".into(),
                 n => format!("{n} sessions done today"),
             },
-            Lang::Zh => format!("今日已完成 {count} 个"),
+            Lang::Zh => format!("今天已完成 {count} 个"),
         }
     }
 
