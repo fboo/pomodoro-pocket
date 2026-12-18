@@ -1,22 +1,22 @@
 id = "io.github.fboo.pomodoro-pocket"
 name = "Pocket Tomato"
-version = "0.1.0"
+version = "0.2.0"
 kind = "app"
 category = "app"
 subcategories = ["productivity", "utility"]
-description = "A 25/5 pomodoro timer for the handheld: one big countdown, A starts and pauses, and today's finished sessions stay saved on the device."
+description = "A pomodoro timer for the handheld: one big countdown, A starts and pauses, focus and break lengths you choose, a chime when a phase ends, and the last seven days saved on the device."
 color = "#C0453B"
 license = "MIT"
 runtime = 1
 icon = "store/icon.png"
 cover = "store/cover.jpg"
-screenshots = ["store/s1.png", "store/s2.png", "store/s3.png", "store/s4.png"]
+screenshots = ["store/s1.png", "store/s2.png", "store/s3.png", "store/s4.png", "store/s5.png"]
 
 [names]
 zh-CN = "口袋番茄"
 
 [descriptions]
-zh-CN = "掌机上的番茄钟：25 分钟专注、5 分钟短休，每四轮 15 分钟长休。一块大倒计时，A 开始或暂停，今日完成数存在机器上。"
+zh-CN = "掌机上的番茄钟：一块大倒计时，A 开始或暂停；专注与休息时长都能自己设，一段结束会响提示音，近七天的完成数存在机器上。"
 
 [about]
 en = "store/about.en.md"
@@ -29,8 +29,8 @@ entry = "bin/pomodoro-pocket"
 
 [[controls]]
 button = "dpad"
-action = "Move between the buttons"
-actions = { zh-CN = "在按钮间移动" }
+action = "Move between the rows, left and right change a value"
+actions = { zh-CN = "在选项间移动，左右改变数值" }
 
 [[controls]]
 button = "a"
@@ -39,5 +39,5 @@ actions = { zh-CN = "开始、暂停或按下所选项" }
 
 [[controls]]
 button = "b"
-action = "Ask to leave the timer"
-actions = { zh-CN = "退出计时" }
+action = "Back to the timer, or ask to leave it"
+actions = { zh-CN = "回到计时，或退出计时" }

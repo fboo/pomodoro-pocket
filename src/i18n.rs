@@ -82,19 +82,174 @@ impl Lang {
     }
 
     /// The short message that slides in when a phase ends.
-    pub fn finished_toast(self, ended: Phase, today: u32) -> String {
+    pub fn finished_toast(self, ended: Phase) -> &'static str {
         match (self, ended) {
-            (Lang::En, Phase::Focus) => format!("{today} done today"),
-            (Lang::En, _) => "Ready for the next session".into(),
-            (Lang::Zh, Phase::Focus) => format!("今日第 {today} 个"),
-            (Lang::Zh, _) => "准备下一轮".into(),
+            (Lang::En, Phase::Focus) => "Stand up and stretch",
+            (Lang::En, _) => "Ready for the next session",
+            (Lang::Zh, Phase::Focus) => "起身活动一下",
+            (Lang::Zh, _) => "准备下一轮",
         }
     }
 
-    pub fn step_of_set(self, cycle: u8) -> String {
+    pub fn step_of_set(self, cycle: u8, rounds: u8) -> String {
         match self {
-            Lang::En => format!("Set {}/{}", cycle, crate::timer::SET),
-            Lang::Zh => format!("第 {}/{} 个", cycle, crate::timer::SET),
+            Lang::En => format!("Set {}/{}", cycle, rounds),
+            Lang::Zh => format!("第 {}/{} 个", cycle, rounds),
+        }
+    }
+
+    /// The two small buttons that open the other screens.
+    pub fn settings(self) -> &'static str {
+        match self {
+            Lang::En => "Settings",
+            Lang::Zh => "设置",
+        }
+    }
+
+    pub fn stats(self) -> &'static str {
+        match self {
+            Lang::En => "History",
+            Lang::Zh => "统计",
+        }
+    }
+
+    pub fn back_to_timer(self) -> &'static str {
+        match self {
+            Lang::En => "Back",
+            Lang::Zh => "返回计时",
+        }
+    }
+
+    /// A settings row's label, and the value it shows.
+    pub fn focus_len(self) -> &'static str {
+        match self {
+            Lang::En => "Focus",
+            Lang::Zh => "专注时长",
+        }
+    }
+
+    pub fn short_len(self) -> &'static str {
+        match self {
+            Lang::En => "Short break",
+            Lang::Zh => "短休时长",
+        }
+    }
+
+    pub fn long_len(self) -> &'static str {
+        match self {
+            Lang::En => "Long break",
+            Lang::Zh => "长休时长",
+        }
+    }
+
+    pub fn rounds_row(self) -> &'static str {
+        match self {
+            Lang::En => "Focus per set",
+            Lang::Zh => "每组专注数",
+        }
+    }
+
+    pub fn chime_row(self) -> &'static str {
+        match self {
+            Lang::En => "Chime when a phase ends",
+            Lang::Zh => "结束提示音",
+        }
+    }
+
+    pub fn minutes(self, value: u32) -> String {
+        match self {
+            Lang::En => format!("{value} min"),
+            Lang::Zh => format!("{value} 分钟"),
+        }
+    }
+
+    pub fn sessions(self, value: u8) -> String {
+        match self {
+            Lang::En => format!("{value}"),
+            Lang::Zh => format!("{value} 个"),
+        }
+    }
+
+    pub fn on(self) -> &'static str {
+        match self {
+            Lang::En => "On",
+            Lang::Zh => "开",
+        }
+    }
+
+    pub fn off(self) -> &'static str {
+        match self {
+            Lang::En => "Off",
+            Lang::Zh => "关",
+        }
+    }
+
+    pub fn defaults(self) -> &'static str {
+        match self {
+            Lang::En => "Reset defaults",
+            Lang::Zh => "恢复默认",
+        }
+    }
+
+    pub fn done(self) -> &'static str {
+        match self {
+            Lang::En => "Done",
+            Lang::Zh => "完成",
+        }
+    }
+
+    pub fn length_hint(self) -> &'static str {
+        match self {
+            Lang::En => "A change applies at once while idle, otherwise from the next phase.",
+            Lang::Zh => "空闲时立刻生效，计时中从下一段开始；左右键调整数值。",
+        }
+    }
+
+    /// The statistics screen.
+    pub fn week_title(self) -> &'static str {
+        match self {
+            Lang::En => "Last 7 days",
+            Lang::Zh => "近 7 天",
+        }
+    }
+
+    pub fn week_total(self, total: u32) -> String {
+        match self {
+            Lang::En => format!("{total} sessions this week"),
+            Lang::Zh => format!("本周共 {total} 个"),
+        }
+    }
+
+    pub fn week_best(self, best: u32) -> String {
+        match self {
+            Lang::En => format!("Best day {best}"),
+            Lang::Zh => format!("最多一天 {best} 个"),
+        }
+    }
+
+    pub fn nothing_yet(self) -> &'static str {
+        match self {
+            Lang::En => "Finish a focus session and it shows up here.",
+            Lang::Zh => "完成一次专注，这里就会有记录。",
+        }
+    }
+
+    pub fn weekday(self, index: u8) -> &'static str {
+        match (self, index % 7) {
+            (Lang::En, 0) => "Mon",
+            (Lang::En, 1) => "Tue",
+            (Lang::En, 2) => "Wed",
+            (Lang::En, 3) => "Thu",
+            (Lang::En, 4) => "Fri",
+            (Lang::En, 5) => "Sat",
+            (Lang::En, _) => "Sun",
+            (Lang::Zh, 0) => "一",
+            (Lang::Zh, 1) => "二",
+            (Lang::Zh, 2) => "三",
+            (Lang::Zh, 3) => "四",
+            (Lang::Zh, 4) => "五",
+            (Lang::Zh, 5) => "六",
+            (Lang::Zh, _) => "日",
         }
     }
 

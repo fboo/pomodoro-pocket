@@ -1,8 +1,9 @@
 # Pocket Tomato
 
 A pomodoro timer for Gizlet OS handhelds: 25 minutes of focus, a 5-minute
-break, a 15-minute long break every fourth session, and today's tally saved on
-the device. Setup, controls, and key files are in [README.md](README.md).
+break, a 15-minute long break every fourth session, lengths the player can
+change, a chime at the end of a phase, and a month of history saved on the
+device. Setup, controls, and key files are in [README.md](README.md).
 
 ## Commands
 
@@ -14,9 +15,9 @@ packaging, assets, or `gizlet.toml`.
 | --- | --- |
 | `./scripts/dev.sh run` | Runs the desktop prototype with keyboard and controller input. |
 | `./scripts/dev.sh build` | Builds the desktop binary with `Cargo.lock`. |
-| `./scripts/dev.sh test` | Runs the unit tests for the countdown, the day rollover and the saved tally. |
+| `./scripts/dev.sh test` | Runs the unit tests for the countdown, the lengths, the chime, the save file, the day rollover and the saved tally. |
 | `./scripts/dev.sh package` | Writes the `.gzl` packages declared in `gizlet.toml` to `dist/` |
-| `./scripts/dev.sh shots` | Re-renders `store/s1..s4.png` at 1024×768 on a host with a display. |
+| `./scripts/dev.sh shots` | Re-renders `store/s1..s5.png` at 1024×768 on a host with a display. |
 
 ## Gizlet rules
 
@@ -24,7 +25,8 @@ packaging, assets, or `gizlet.toml`.
 - Every push to `main` publishes the development release `<version>-dev.<run number>` through CI, to the Store's dev channel. The tag `v<version>` on a commit in `main` publishes the stable release; after it, open a pull request that raises `version`. Keep `version` plain, without a `-` or `+` suffix, and change it only after a stable release or for an agreed release.
 - Design for the R36S's D-pad, A, and B on every screen, with keyboard equivalents on desktop. Lay out from the screen's actual size, never a fixed resolution: the same package runs on the R36S (640×480), the R36MAX2 (1024×768) and desktop windows of any size, so check at least 640×480, 1024×768 and a resized desktop window. Confirm and back follow the Launcher's A/B setting in `GIZLET_SWAP_AB`.
 - Read the keyboard and controllers through rayui, which uses gizlet/device-input and applies the player's mapping everywhere. Do not add a key table of the app's own.
-- Keep personal state under `GIZLET_SAVE_DIR` — the tally lives in `pomodoro-pocket.save` there. Choose localized text from `GIZLET_LANG`; every string goes through `src/i18n.rs`.
+- Keep `src/timer.rs` and `src/settings.rs` free of window and file code, and take every end-of-phase sound from `src/chime.rs` rather than a shipped audio file.
+- Keep personal state under `GIZLET_SAVE_DIR` — the tally, the chosen lengths and the history live in `pomodoro-pocket.save` there; keep the `v2` format readable and the first format loading. Choose localized text from `GIZLET_LANG`; every string goes through `src/i18n.rs`.
 - This version ships the handheld package only. If a `wasm32-unknown-emscripten` package is added, keep `src/timer.rs` free of platform code and test the page per gizlet/skill's distribution guide.
 - Ship only code and assets the project may redistribute. Record each third-party asset in `ASSETS.md` and keep the license notices of copied code.
 - Keep `README.md` and this file current when commands, controls, structure, or rules change.

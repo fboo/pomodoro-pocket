@@ -1,23 +1,32 @@
 ## A timer you can hold
 
 Pocket Tomato is a pomodoro timer for the Gizlet OS handheld: 25 minutes of
-focus, a 5-minute break, and a 15-minute long break after every fourth session.
-It is a small app on purpose — one countdown, one button, and a tally for today.
+focus, a 5-minute break, and a 15-minute long break after every fourth session —
+or whatever lengths you set. It is a small app on purpose: one countdown, one
+button, today's tally, and the last seven days.
 
 ## How a session goes
 
-Press **A** on Start and the countdown runs. When it reaches zero the timer
-stops and says so on screen; the break starts when you press **A** again, so
-nothing runs on without you. **Skip** moves to the next phase without counting
-the one you left. **Reset** puts the current phase back to its full length and
-pauses.
+Press **A** on Continue and the countdown runs. When it reaches zero the timer
+stops, says on screen which phase ended, plays a short three-note chime, and
+waits for **A** again, so nothing runs on without you. **Skip** moves to the next
+phase without counting the one you left. **Reset** puts the current phase back to
+its full length and pauses.
+
+## Lengths of your own
+
+The Settings page sets the focus length, the short and long breaks, how many
+focus sessions a set holds, and whether the chime plays. A change applies at once
+while the timer is idle, otherwise from the next phase; Reset defaults goes back
+to 25 / 5 / 15 and four sessions.
 
 ## The count it keeps
 
-Each finished focus session adds one to today's tally, shown under the countdown
-with four dots for the current set. The tally is saved in the profile's save
-folder and starts again at zero on a new local day. Leaving the app pauses the
-countdown; the tally stays.
+Each finished focus session adds one to today's tally, with dots for the current
+set. The Stats page draws the last seven days as bars — today in the bright
+tomato — with this week's total and the best day. The tally, your lengths and a
+month of history live in the profile's save folder, and the tally starts again at
+zero on a new local day.
 
 ## On the handheld
 
@@ -28,6 +37,5 @@ English and Simplified Chinese, following the system language.
 
 ## What it does not do
 
-No custom phase lengths, no alarm sound, no history beyond today, and no browser
-version yet. The countdown itself has no device dependency, so a web build can
-come later.
+No browser version yet. The countdown itself has no device dependency, so a web
+build can come later.
