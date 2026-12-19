@@ -172,6 +172,7 @@ impl Pocket {
             title: self.lang.title().to_string(),
             status: self.status.clone(),
             line: self.face_line(),
+            notice: timer.finished.is_some(),
             clock: timer.clock(),
             tally: lang.today(timer.today),
             seconds: timer.display_seconds() as u32,
@@ -668,6 +669,9 @@ struct Face {
     title: String,
     status: Status,
     line: String,
+    /// True when the line is the notice for a phase that just ended, which is
+    /// longer than the phase's own word and takes the wider slot above.
+    notice: bool,
     clock: String,
     tally: String,
     /// Seconds left in the phase; the minute hand sits at their minute mark.
@@ -708,6 +712,10 @@ const PHASE_CY: f32 = 171.5;
 const PHASE_SIZE: f32 = 35.0;
 /// The leaves' left edge at the phase line's height: the line stops before it.
 const PHASE_ROOM: f32 = 445.0;
+/// The notice is longer than the phase's own word, so it takes the line above,
+/// where the fruit has not yet run out to the left of it.
+const NOTICE_CY: f32 = 127.0;
+const NOTICE_ROOM: f32 = 340.0;
 /// The countdown's ink box, which its own typeface is placed on: left of the
 /// fruit, its middle a little above the hub.
 const CLOCK_X: f32 = 64.0;
@@ -818,8 +826,10 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     p.text_mid(&face.title, title_x, title_y, TITLE_SIZE * s, Weight::Regular, skin.header);
 
     // The phase line shrinks rather than run under the leaves.
-    let (phase_x, phase_y) = at(PHASE_X, PHASE_CY);
-    let room = (at(PHASE_ROOM, 0.0).0 - phase_x - 3.0 * s).max(80.0 * s);
+    let (line_cy, line_room) =
+        if face.notice { (NOTICE_CY, NOTICE_ROOM) } else { (PHASE_CY, PHASE_ROOM) };
+    let (phase_x, phase_y) = at(PHASE_X, line_cy);
+    let room = (at(line_room, 0.0).0 - phase_x - 3.0 * s).max(80.0 * s);
     let want = PHASE_SIZE * s;
     let measured = p.measure(&face.line, want, Weight::Regular);
     let phase_size = if measured > room { want * room / measured } else { want };
