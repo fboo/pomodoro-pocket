@@ -276,6 +276,7 @@ impl Pocket {
 
     fn week_page(&self) -> Element<Msg> {
         let lang = self.lang;
+        let k = viewport().0 / 1024.0;
         let week = self.week();
         let total: u32 = week.iter().map(|(count, _)| *count).sum();
         let best = week.iter().map(|(count, _)| *count).max().unwrap_or(0);
@@ -285,13 +286,13 @@ impl Pocket {
 
         let chart = custom(move |p, r, _| {
             let c = p.colors();
-            let label_h = 26.0;
-            let top = r.y + 20.0;
+            let label_h = PAGE_TEXT * 1.3 * k;
+            let top = r.y + PAGE_TEXT * 0.9 * k;
             let bottom = r.y + r.h - label_h;
             let area = (bottom - top).max(1.0);
             let max = bars.iter().map(|(_, n)| *n).max().unwrap_or(0).max(1) as f32;
             let slot = r.w / bars.len() as f32;
-            let bar_w = (slot * 0.5).min(44.0);
+            let bar_w = (slot * 0.5).min(44.0 * k);
             for (i, (label, count)) in bars.iter().enumerate() {
                 let cx = r.x + slot * (i as f32 + 0.5);
                 let today = i + 1 == bars.len();
@@ -303,30 +304,40 @@ impl Pocket {
                 };
                 p.rect(cx - bar_w / 2.0, bottom - h, bar_w, h, 8.0, color);
                 if *count > 0 {
-                    p.text_center(&count.to_string(), cx, bottom - h - 13.0, 16.0, Weight::Bold, c.on_surface);
+                    p.text_center(
+                        &count.to_string(),
+                        cx,
+                        bottom - h - PAGE_TEXT * 0.55 * k,
+                        PAGE_TEXT * k,
+                        Weight::Bold,
+                        c.on_surface,
+                    );
                 }
                 p.text_center(
                     label,
                     cx,
                     bottom + label_h / 2.0,
-                    16.0,
+                    PAGE_TEXT * k,
                     Weight::Regular,
                     if today { c.primary_bright } else { c.on_surface_variant },
                 );
             }
         })
         .fill_width()
-        .height(Size::Fixed(190.0));
+        .height(Size::Fixed(250.0 * k));
 
-        let heading = row([
-            text(lang.week_title()).style(Type::Headline),
+        let totals = row([
             text(lang.week_total(total)).style(Type::Caption).role(Role::OnSurfaceVariant),
             text(lang.week_best(best)).style(Type::Caption).role(Role::OnSurfaceVariant),
         ])
-        .gap(14.0)
+        .gap(22.0 * k)
         .justify(Justify::Center);
+        // The heading keeps the line over the week's two totals: "近 7 天" first,
+        // then what it adds up to.
+        let heading =
+            column([text(lang.week_title()).style(Type::Headline), totals]).gap(4.0 * k).center();
 
-        let mut lines = column([heading, chart]).gap(18.0).center().fill_width();
+        let mut lines = column([heading, chart]).gap(14.0 * k).center().fill_width();
         if !has_any {
             lines = lines.child(text(lang.nothing_yet()).style(Type::Body).role(Role::OnSurfaceVariant));
         }
@@ -345,7 +356,18 @@ impl rayui::App for Pocket {
     /// the launcher's dark scheme with the tomato as their accent.
     fn theme(&self) -> Theme {
         if self.screen != Screen::Timer {
-            return Theme::with_colors(ColorScheme::dark().with_primary(rgb(0xc0453b)));
+            let k = viewport().0 / 1024.0;
+            let mut theme = Theme::with_colors(ColorScheme::dark().with_primary(rgb(0xc0453b)));
+            // The settings and stats pages write nothing smaller than the timer's
+            // tally, which is PAGE_TEXT at the mocks' 1024: the same size the
+            // countdown's page gives "今天已完成 n 个".
+            theme.typography.headline = TextStyle::new(PAGE_TITLE * k, Weight::Display);
+            theme.typography.title = TextStyle::new(PAGE_TITLE * 0.9 * k, Weight::Display);
+            theme.typography.body = TextStyle::new(PAGE_TEXT * k, Weight::Regular);
+            theme.typography.body_strong = TextStyle::new(PAGE_TEXT * k, Weight::Bold);
+            theme.typography.label = TextStyle::new(PAGE_TEXT * k, Weight::Regular);
+            theme.typography.caption = TextStyle::new(PAGE_TEXT * k, Weight::Regular);
+            return theme;
         }
         let skin = skin_of(self.night);
         let mut colors = ColorScheme::dark();
@@ -353,11 +375,11 @@ impl rayui::App for Pocket {
         colors.background_bottom = skin.page;
         colors.surface = if self.night { rgb(0x2A0C08) } else { rgb(0xC53F32) };
         colors.surface_variant = skin.page;
-        colors.outline = skin.phase;
+        colors.outline = RIM;
         // The hint bar writes in on_surface: red reads on cream and on black.
         colors.on_surface = skin.ink;
-        colors.on_surface_variant = if self.night { skin.phase } else { DAY_HINT };
-        colors.faint = skin.phase;
+        colors.on_surface_variant = skin.ink;
+        colors.faint = skin.ink;
         colors.primary = skin.pill;
         colors.primary_bright = rgb(0xFFFFFF);
         colors.on_primary = skin.pill_ink;
@@ -586,9 +608,7 @@ struct Skin {
     pill: Color,
     /// Its lettering.
     pill_ink: Color,
-    /// The switch's knob.
-    knob: Color,
-    /// The sun, the moon and the switch's divider.
+    /// The battery's low-charge tint.
     icon: Color,
 }
 
@@ -596,33 +616,31 @@ struct Skin {
 const DAY: Skin = Skin {
     art: &DAY_ART,
     page: rgb(0xFEF4DA),
-    header: rgb(0xCA4F40),
-    phase: rgb(0xE2A995),
-    ink: rgb(0xC53F32),
+    header: rgb(0xC53F31),
+    phase: rgb(0xC53F31),
+    ink: rgb(0xC53F31),
     mark: rgb(0xFFFFFF),
     hand: rgb(0xFEF4DA),
     wash: rgba(0xFFFFFF, 0x30),
     pill: rgb(0xC53F32),
     pill_ink: rgb(0xFEF4DB),
-    knob: rgb(0xFEF8E9),
     icon: rgb(0xFAB0A7),
 };
-/// The footer's hints read on cream, so the day keeps them a mid rose.
-const DAY_HINT: Color = rgb(0xC4806F);
+/// The capsules' rims: the red, a third of the way up.
+const RIM: Color = rgba(0xC53F31, 0x4D);
 
-/// The night: a black page around a darker fruit, dimmer lettering.
+/// The night: a black page around a darker fruit, the same red lettering.
 const NIGHT: Skin = Skin {
     art: &NIGHT_ART,
     page: rgb(0x000000),
-    header: rgb(0xB43A2E),
-    phase: rgb(0x7D251C),
-    ink: rgb(0xC53F32),
+    header: rgb(0xC53F31),
+    phase: rgb(0xC53F31),
+    ink: rgb(0xC53F31),
     mark: rgb(0xFFFFFF),
     hand: rgb(0xFEF4DA),
     wash: rgba(0xFFFFFF, 0x30),
     pill: rgb(0xC53F32),
     pill_ink: rgb(0xFEF4DB),
-    knob: rgb(0xFEF8E9),
     icon: rgb(0xFAB0A7),
 };
 
@@ -633,9 +651,16 @@ fn skin_of(night: bool) -> Skin {
 
 /// The two tomatoes, kept in the program so a package never has to find an
 /// asset file.
-static DAY_ART: ImageSource = ImageSource::bytes("tomato-day", include_bytes!("../background_daytime.png"));
+static DAY_ART: ImageSource =
+    ImageSource::bytes("tomato-day", include_bytes!("../assets/background_daytime.png"));
 static NIGHT_ART: ImageSource =
-    ImageSource::bytes("tomato-night", include_bytes!("../background_night.png"));
+    ImageSource::bytes("tomato-night", include_bytes!("../assets/background_night.png"));
+/// The switch as the drawings cut it: the day page shows the moon side, the
+/// night page the sun.
+static SWITCH_DAY: ImageSource =
+    ImageSource::bytes("switch-day", include_bytes!("../assets/switch_moon.png"));
+static SWITCH_NIGHT: ImageSource =
+    ImageSource::bytes("switch-night", include_bytes!("../assets/switch_sun.png"));
 
 /// What the timer face shows, gathered once a frame.
 struct Face {
@@ -660,8 +685,8 @@ struct Face {
 // timer is placed from them, so the screen matches the drawings.
 
 /// The clock's hub, its hands and the wash between them.
-const HUB_X: f32 = 512.5;
-const HUB_Y: f32 = 389.5;
+const HUB_X: f32 = 511.5;
+const HUB_Y: f32 = 391.5;
 const HUB_R: f32 = 20.0;
 const HOUR_LEN: f32 = 132.0;
 const HOUR_W: f32 = 26.0;
@@ -674,53 +699,40 @@ const HUB_SHADOW_DROP: f32 = 3.0;
 const HUB_SHADOW_SPREAD: f32 = 6.0;
 const HUB_SHADOW: Color = rgba(0x7A1F16, 0x0D);
 
-/// The twelve marks, clockwise from twelve: the angle each was drawn at, where
-/// the middle of each round end sits from the hub, and how thick it is. The
-/// mocks' marks were placed by hand, so they drift a degree or two off thirty.
-const TICKS: [(f32, f32, f32, f32); 12] = [
-    (0.0, 171.0, 199.0, 14.0),
-    (31.8, 184.0, 208.0, 8.0),
-    (61.3, 189.0, 214.0, 8.0),
-    (90.7, 188.5, 217.5, 13.0),
-    (120.4, 191.0, 217.0, 8.0),
-    (149.7, 192.0, 215.0, 8.0),
-    (180.3, 189.5, 216.5, 13.0),
-    (210.9, 193.0, 216.0, 8.0),
-    (239.8, 193.0, 218.0, 8.0),
-    (269.3, 190.5, 219.5, 13.0),
-    (298.5, 189.0, 215.0, 8.0),
-    (327.7, 184.0, 208.0, 8.0),
-];
-
 /// Where the labels sit, from the mocks' ink boxes.
 const TITLE_X: f32 = 62.0;
 const TITLE_CY: f32 = 48.5;
 const TITLE_SIZE: f32 = 35.0;
-const PHASE_X: f32 = 60.0;
-const PHASE_CY: f32 = 132.0;
-const PHASE_SIZE: f32 = 39.0;
+const PHASE_X: f32 = 61.0;
+const PHASE_CY: f32 = 171.5;
+const PHASE_SIZE: f32 = 35.0;
 /// The leaves' left edge at the phase line's height: the line stops before it.
 const PHASE_ROOM: f32 = 445.0;
-/// The countdown's ink box, which its own typeface is placed on.
-const CLOCK_X: f32 = 63.0;
-const CLOCK_TOP: f32 = 160.0;
-const CLOCK_SIZE: f32 = 85.0;
+/// The countdown's ink box, which its own typeface is placed on: left of the
+/// fruit, its middle a little above the hub.
+const CLOCK_X: f32 = 64.0;
+const CLOCK_TOP: f32 = 351.0;
+const CLOCK_SIZE: f32 = 76.0;
 /// The mocks set the countdown a little tighter than the face's own spacing.
-const CLOCK_SPACING: f32 = -0.035;
+const CLOCK_SPACING: f32 = -0.005;
 /// The build's mark, small above the tally.
 const MARK: &str = concat!("V ", env!("CARGO_PKG_VERSION"), " @FBOO");
 /// The build's mark, small under the tally.
 const MARK_X: f32 = 63.0;
-const MARK_TOP: f32 = 595.0;
-const MARK_SIZE: f32 = 13.5;
-const MARK_SPACING: f32 = 0.145;
+const MARK_TOP: f32 = 588.0;
+const MARK_SIZE: f32 = 18.3;
+const MARK_SPACING: f32 = 0.16;
 const DOTS_X: f32 = 71.0;
 const DOTS_Y: f32 = 666.5;
 const DOT_GAP: f32 = 30.0;
 const DOT_R: f32 = 5.0;
 const TALLY_X: f32 = 61.0;
 const TALLY_CY: f32 = 633.0;
-const TALLY_SIZE: f32 = 37.0;
+const TALLY_SIZE: f32 = 35.0;
+/// The settings and stats pages set nothing smaller than the tally above, and
+/// their page title a size over it, both at the mocks' 1024.
+const PAGE_TEXT: f32 = 35.0;
+const PAGE_TITLE: f32 = 44.0;
 /// The hour in the top right corner, right-aligned where the mocks end it.
 const HOUR_RIGHT: f32 = 966.0;
 const HOUR_CY: f32 = 48.5;
@@ -738,7 +750,7 @@ const BUTTON_TEXT: f32 = 50.0;
 
 /// The day and night switch under the capsules.
 const SWITCH_X: f32 = 883.0;
-const SWITCH_Y: f32 = 626.0;
+const SWITCH_Y: f32 = 627.0;
 const SWITCH_W: f32 = 82.0;
 const SWITCH_H: f32 = 36.0;
 
@@ -764,15 +776,6 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     }
 
     let (cx, cy) = at(HUB_X, HUB_Y);
-
-    for (deg, inner, outer, thick) in TICKS {
-        let (sin, cos) = deg.to_radians().sin_cos();
-        let (x1, y1) = (cx + sin * inner * s, cy - cos * inner * s);
-        let (x2, y2) = (cx + sin * outer * s, cy - cos * outer * s);
-        p.line(x1, y1, x2, y2, thick * s, skin.mark);
-        p.circle(x1, y1, thick * s / 2.0, skin.mark);
-        p.circle(x2, y2, thick * s / 2.0, skin.mark);
-    }
 
     // The wash runs from twelve, clockwise, to the minute hand; a whole hour
     // closes it into a full disc, both ends meeting at twelve.
@@ -852,7 +855,7 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
         p.text_center(label, bx, by, BUTTON_TEXT * s, Weight::Regular, ink);
     }
 
-    draw_switch(p, skin, face.night, s, at);
+    draw_switch(p, face.night, s, at);
 
     // The art covers the page's own top bar, so the hour and the battery are put
     // back on it, right-aligned as the mocks have them.
@@ -876,52 +879,17 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     }
 }
 
-/// The switch under the capsules: the track with its divider, the knob at the
-/// side of the current skin, and the sun or the moon on the other.
-fn draw_switch(
-    p: &mut Painter,
-    skin: &Skin,
-    night: bool,
-    s: f32,
-    at: impl Fn(f32, f32) -> (f32, f32),
-) {
+/// The day and night switch under the capsules: the drawings' own rim, divider,
+/// knob and sun or moon, at their place and size.
+fn draw_switch(p: &mut Painter, night: bool, s: f32, at: impl Fn(f32, f32) -> (f32, f32)) {
+    let art = if night { &SWITCH_NIGHT } else { &SWITCH_DAY };
     let (x, y) = at(SWITCH_X, SWITCH_Y);
     let w = SWITCH_W * s;
     let h = SWITCH_H * s;
-    p.rect(x, y, w, h, h / 2.0, skin.pill);
-
-    let (line_x, _) = at(SWITCH_X + SWITCH_W / 2.0, SWITCH_Y);
-    p.line(line_x, y + h * 0.30, line_x, y + h * 0.70, 1.2 * s, skin.icon);
-
-    let knob_r = (h - 4.0 * s) / 2.0;
-    let knob_x = if night { x + 2.0 * s + knob_r } else { x + w - 2.0 * s - knob_r };
-    let (icon_x, _) = if night {
-        at(SWITCH_X + SWITCH_W - 24.0, SWITCH_Y)
-    } else {
-        at(SWITCH_X + 24.0, SWITCH_Y)
-    };
-    let icon_y = y + h / 2.0;
-
-    // A sun: a disc with eight short rays; a moon: a crescent, cut out of the
-    // track.
-    if night {
-        crescent(p, icon_x, icon_y, 10.0 * s, skin.icon, skin.pill);
-    } else {
-        p.circle(icon_x, icon_y, 5.4 * s, skin.icon);
-        for step in 0..8 {
-            let (sin, cos) = (step as f32 * 45.0).to_radians().sin_cos();
-            let (x1, y1) = (icon_x + sin * 8.2 * s, icon_y - cos * 8.2 * s);
-            let (x2, y2) = (icon_x + sin * 11.8 * s, icon_y - cos * 11.8 * s);
-            p.line(x1, y1, x2, y2, 2.6 * s, skin.icon);
-        }
+    let key = Key::new(art, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    if let Some(tex) = p.images.get(&key) {
+        p.texture(tex, x, y, w, h, rgb(0xffffff));
     }
-    p.circle(knob_x, y + h / 2.0, knob_r, skin.knob);
-}
-
-/// A crescent moon: a disc with a second, offset disc cut out of it.
-fn crescent(p: &mut Painter, cx: f32, cy: f32, r: f32, ink: Color, cut: Color) {
-    p.circle(cx, cy, r, ink);
-    p.circle(cx + r * 0.46, cy - r * 0.44, r * 0.86, cut);
 }
 
 /// The same colour at the given alpha.
