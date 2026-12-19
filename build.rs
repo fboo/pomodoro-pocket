@@ -31,8 +31,11 @@ fn check_versions() {
         return;
     };
     let built = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    // CI writes its own suffix into the runner's gizlet.toml, never into the
+    // repository's, so only the number before `-dev.N` or `+` has to agree.
+    let base = declared.split(['-', '+']).next().unwrap_or("");
     assert!(
-        declared == built,
+        base == built,
         "gizlet.toml says version {declared}, Cargo.toml says {built}: run scripts/bump.py {built}"
     );
 }
