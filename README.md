@@ -52,6 +52,9 @@ and lets the first touch start it, and it starts in the reader's language.
 | Y | Open the settings |
 | B | Back to the timer, or ask to leave it |
 
+On the settings page X resets the four lengths to the classic pomodoro and Y
+finishes, back to the timer; both work wherever the focus is on that page.
+
 On a desktop window the same actions are the arrow keys, Enter or Space,
 Escape or Backspace, and the X and Y keys; a controller works too. rayui maps them through
 [gizlet/device-input](https://github.com/gizlet/device-input), so the player's

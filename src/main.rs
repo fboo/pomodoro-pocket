@@ -317,11 +317,14 @@ impl Pocket {
         u: f32,
     ) -> Element<Msg> {
         let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
+        let lang = self.lang;
         custom(move |p, r, s| draw_value_row(p, r, &label, &value, &slot, &arrows, s))
             .height(Size::Fixed(72.0 * u))
             .fill_width()
             .on_adjust(move |d| Msg::Adjust(field, d))
             .on_press(Msg::Step(field))
+            .on_secondary(Msg::Defaults, lang.defaults())
+            .on_tertiary(Msg::BackToTimer, lang.done())
     }
 
     fn lengths_page(&self) -> Element<Msg> {
@@ -369,21 +372,29 @@ impl Pocket {
             ),
             list_row(lang.chime_row())
                 .with_switch(s.chime)
-                .on_press(Msg::Adjust(Field::Chime, 1)),
+                .on_press(Msg::Adjust(Field::Chime, 1))
+                .on_secondary(Msg::Defaults, lang.defaults())
+                .on_tertiary(Msg::BackToTimer, lang.done()),
             // The pair sits at the row's two ends, and the frame finds the
             // pad's way by rectangles alone: side by side on one line, the far
             // button scores behind the rows overhead, so Down would never cross
             // to it. Letting the right-hand one drop two pixels — invisible at
             // this width — gives Down a step to take.
             row([
-                button(lang.defaults()).button_style(ButtonStyle::Outlined).on_press(Msg::Defaults),
+                button(lang.defaults())
+                    .button_style(ButtonStyle::Outlined)
+                    .on_press(Msg::Defaults)
+                    .on_secondary(Msg::Defaults, lang.defaults())
+                    .on_tertiary(Msg::BackToTimer, lang.done()),
                 column([
                     custom(move |_, _, _| {})
                         .width(Size::Fixed(1.0 * u))
                         .height(Size::Fixed(2.0 * u)),
                     button(lang.done())
                         .button_style(ButtonStyle::Filled)
-                        .on_press(Msg::BackToTimer),
+                        .on_press(Msg::BackToTimer)
+                        .on_secondary(Msg::Defaults, lang.defaults())
+                        .on_tertiary(Msg::BackToTimer, lang.done()),
                 ]),
             ])
             .gap(14.0)
