@@ -1,6 +1,6 @@
 id = "io.github.fboo.pomodoro-pocket"
 name = "Pocket Tomato"
-version = "0.2.2"
+version = "0.3.0"
 kind = "app"
 category = "app"
 subcategories = ["productivity", "utility"]
@@ -21,6 +21,12 @@ zh-CN = "掌机上的番茄钟：一块大倒计时，A 开始或暂停；专注
 [about]
 en = "store/about.en.md"
 zh-CN = "store/about.zh-CN.md"
+
+# The browser version, which the gizlet.io player runs (Play online).
+[[packages]]
+target = "wasm32-unknown-emscripten"
+tier = "full"
+entry = "index.html"
 
 [[packages]]
 target = "aarch64-unknown-linux-gnu"

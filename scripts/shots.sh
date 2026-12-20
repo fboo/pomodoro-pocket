@@ -26,11 +26,11 @@ seed() {
 import datetime, pathlib, sys
 dir, night, counts = sys.argv[1], sys.argv[2], sys.argv[3:] or ["0"]
 today = datetime.date.today()
-lines = ["v2", f"day {today.isoformat()}", "today 3", "focus 25", "short 5",
-         "long 15", "rounds 4", "chime 1", f"night {night}"]
-for index, count in enumerate(counts):
+lines = ["v2", f"day {today.isoformat()}", "today 3", "sets 0", "set 0", "focus 25",
+         "short 5", "long 15", "rounds 4", "chime 1", f"night {night}"]
+for index, sets in enumerate(counts):
     day = today - datetime.timedelta(days=len(counts) - 1 - index)
-    lines.append(f"hist {day.isoformat()} {count}")
+    lines.append(f"hist {day.isoformat()} {int(sets) * 4} {sets}")
 path = pathlib.Path(dir)
 path.mkdir(parents=True, exist_ok=True)
 (path / "pomodoro-pocket.save").write_text("\n".join(lines) + "\n")

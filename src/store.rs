@@ -98,18 +98,44 @@ impl Saved {
     }
 }
 
-/// The folder saves go in: Gizlet OS's `GIZLET_SAVE_DIR`, or a dot folder in
-/// the home directory when the app runs on a desktop without one.
+/// The folder saves go in: Gizlet OS's `GIZLET_SAVE_DIR`, a dot folder in the
+/// home directory on a desktop without one, or the browser's file system, which
+/// the page keeps in the player's storage.
 pub fn dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("GIZLET_SAVE_DIR") {
         return PathBuf::from(dir);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    home.join(".pomodoro-pocket")
+    #[cfg(target_os = "emscripten")]
+    {
+        // Emscripten's in-memory file system; the page copies it in and out of
+        // the storage the browser or the gizlet.io player gives it (web/saves.js).
+        PathBuf::from("/save")
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        home.join(".pomodoro-pocket")
+    }
+}
+
+// The page's side of the save: a browser has no folder of its own, so the page
+// keeps the file in the storage it was given and hands it back on start.
+#[cfg(target_os = "emscripten")]
+extern "C" {
+    // Writes the kept save into the file system before the app reads it.
+    fn pomodoro_restore_save();
+    // Keeps the save file the app just wrote; zero when the page could not.
+    fn pomodoro_flush_save() -> i32;
 }
 
 /// The save, with today's date and a tally that resets when the saved day is not today.
 pub fn load() -> Saved {
+    #[cfg(target_os = "emscripten")]
+    // SAFETY: the page defines it beside the wasm module; it only touches the
+    // in-memory file system before the app reads it.
+    unsafe {
+        pomodoro_restore_save()
+    };
     let day = today_key();
     let text = fs::read_to_string(dir().join(FILE)).unwrap_or_default();
     let mut saved = parse(&text, day.clone());
@@ -214,7 +240,15 @@ pub fn save(saved: &Saved) -> std::io::Result<()> {
     }
     let temporary = dir.join(format!("{FILE}.tmp"));
     fs::write(&temporary, text)?;
-    fs::rename(temporary, dir.join(FILE))
+    fs::rename(temporary, dir.join(FILE))?;
+    #[cfg(target_os = "emscripten")]
+    // SAFETY: as in `load`; the file was just written.
+    unsafe {
+        if pomodoro_flush_save() == 0 {
+            return Err(std::io::Error::other("the page could not keep the save"));
+        }
+    }
+    Ok(())
 }
 
 /// The local date as `YYYY-MM-DD`.

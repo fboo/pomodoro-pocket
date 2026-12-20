@@ -33,7 +33,15 @@ pub struct Chime {
 
 impl Chime {
     pub fn new() -> Chime {
-        Chime { sound: None, gave_up: false }
+        #[allow(unused_mut)]
+        let mut chime = Chime { sound: None, gave_up: false };
+        // The browser starts a page's audio only after a touch, and the device
+        // it opened then stays open. Opening it now lets the browser's own
+        // unlock listener resume it on the first touch, so a phase that ends
+        // later still chimes.
+        #[cfg(target_os = "emscripten")]
+        chime.open();
+        chime
     }
 
     /// Plays the chime, loading it and opening the device on first use.
@@ -52,17 +60,25 @@ impl Chime {
         }
     }
 
-    fn load(&mut self) -> bool {
-        let data = samples();
-        // SAFETY: the device and the sound belong to this process; `data` lives
-        // until `LoadSoundFromWave` has copied it.
+    /// Opens the audio device unless it is already open.
+    fn open(&mut self) -> bool {
+        // SAFETY: querying and starting the device belongs to this process.
         unsafe {
             if !ffi::IsAudioDeviceReady() {
                 ffi::InitAudioDevice();
             }
-            if !ffi::IsAudioDeviceReady() {
-                return false;
-            }
+            ffi::IsAudioDeviceReady()
+        }
+    }
+
+    fn load(&mut self) -> bool {
+        if !self.open() {
+            return false;
+        }
+        let data = samples();
+        // SAFETY: the device and the sound belong to this process; `data` lives
+        // until `LoadSoundFromWave` has copied it.
+        unsafe {
             let wave = ffi::Wave {
                 frameCount: data.len() as u32,
                 sampleRate: RATE,

@@ -2,3 +2,4 @@
 /dist/
 .DS_Store
 *.gzl
+web/node_modules/

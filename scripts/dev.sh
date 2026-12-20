@@ -20,8 +20,18 @@ case "$command" in
         # Store screenshots at 1024x768, driven by rayui's scripted input.
         exec bash scripts/shots.sh "$@"
         ;;
+    web) exec bash scripts/web.sh ;;
+    test-web)
+        # gizlet-input as Cargo.lock pins it: the page loads it from /sdk/input/.
+        if [[ -z ${GIZLET_INPUT_SDK:-} ]]; then
+            manifest=$(cargo metadata --locked --format-version=1 --filter-platform wasm32-unknown-emscripten | "${PYTHON:-python3}" -c \
+                'import json, sys; print(next(p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "gizlet-device-input"))')
+            export GIZLET_INPUT_SDK="$(dirname "$manifest")/web/src"
+        fi
+        node web/playtest.mjs "$@"
+        exec node web/playtest-hosted.mjs ;;
     *)
-        printf '%s\n' 'Usage: scripts/dev.sh {run|build|test|package [TARGET...]|shots} [arguments]' >&2
+        printf '%s\n' 'Usage: scripts/dev.sh {run|build|test|package [TARGET...]|shots|web|test-web} [arguments]' >&2
         exit 2
         ;;
 esac

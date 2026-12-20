@@ -77,6 +77,9 @@ struct Pocket {
     /// Where each settings row last drew its two arrows, so a click can tell
     /// them apart; filled by the paint, read by the click.
     arrows: [Rc<Cell<(f32, f32)>>; 4],
+    /// The screen the page was last told about, so the browser's own tests can
+    /// see where the app stands.
+    told: u8,
 }
 
 impl Pocket {
@@ -134,6 +137,7 @@ impl Pocket {
             last_finished: None,
             confirm_leave: false,
             night: saved_night,
+            told: 3,
             arrows: [
                 Rc::new(Cell::new((0.0, 0.0))),
                 Rc::new(Cell::new((0.0, 0.0))),
@@ -464,6 +468,14 @@ impl rayui::App for Pocket {
         theme
     }
 
+    /// Rayui's interface sounds stay off in the browser: closing raylib's
+    /// web audio device shuts its AudioContext for good, so a click sound that
+    /// comes and goes would take the chime with it. The page keeps only the
+    /// chime, which opens the device once and leaves it open.
+    fn sounds(&self) -> bool {
+        !cfg!(target_os = "emscripten")
+    }
+
     fn seed_text(&self) -> Vec<String> {
         let lang = self.lang;
         let mut text = vec![
@@ -681,8 +693,33 @@ impl rayui::App for Pocket {
                 changed = true;
             }
         }
+        let here = match self.screen {
+            Screen::Timer => 0,
+            Screen::Lengths => 1,
+            Screen::Week => 2,
+        };
+        if here != self.told {
+            self.told = here;
+            tell_page(here);
+        }
         changed
     }
+}
+
+/// Names the page's canvas after the screen the app shows, so the browser's
+/// tests can wait for one instead of guessing from pixels.
+fn tell_page(here: u8) {
+    #[cfg(target_os = "emscripten")]
+    {
+        extern "C" {
+            fn pomodoro_screen(name: *const std::os::raw::c_char);
+        }
+        let name = [std::ffi::CString::new("timer").unwrap(), std::ffi::CString::new("settings").unwrap(), std::ffi::CString::new("week").unwrap()];
+        // SAFETY: the page defines it beside the wasm module and only reads the name.
+        unsafe { pomodoro_screen(name[here as usize].as_ptr()) };
+    }
+    #[cfg(not(target_os = "emscripten"))]
+    let _ = here;
 }
 
 /// The skin the timer wears. The two differ only in the art behind the dial and
