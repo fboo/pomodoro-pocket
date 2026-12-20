@@ -113,6 +113,14 @@ impl Lang {
     }
 
     /// The line over the icon once the set's last session has closed it.
+    /// The reward over the dots: the tomato the set that just closed earned.
+    pub fn set_won(self, n: u32) -> String {
+        match self {
+            Lang::En => format!("Tomato {n} earned"),
+            Lang::Zh => format!("恭喜获得第{n}个番茄"),
+        }
+    }
+
     pub fn set_closed(self) -> &'static str {
         match self {
             Lang::En => "Set complete · well done",
@@ -248,10 +256,20 @@ impl Lang {
         }
     }
 
-    pub fn length_hint(self) -> &'static str {
+    /// The settings page's footnote, a line at a time so each one fits.
+    /// The settings page's footnote, a line at a time so each one fits.
+    pub fn length_hint(self) -> &'static [&'static str] {
         match self {
-            Lang::En => "A change applies at once while idle, otherwise from the next phase.",
-            Lang::Zh => "空闲时立刻生效，计时中从下一段开始；左右键调整数值。",
+            Lang::En => &[
+                "25 minutes of focus and 5 of break, a 15-minute long break every 4 rounds.",
+                "Up ↑ ↓ pick a row, left ← → change a value.",
+                "A change applies at once while idle, otherwise from the next phase.",
+            ],
+            Lang::Zh => &[
+                "默认25分钟专注、5分钟短休，每完成4轮再给15分钟长休。",
+                "上下 ↑ ↓ 键切换选项，左右 ← → 键加减数值。",
+                "修改空闲时立刻生效，计时中从下一段开始生效。",
+            ],
         }
     }
 

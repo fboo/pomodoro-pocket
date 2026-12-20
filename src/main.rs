@@ -80,6 +80,13 @@ struct Pocket {
     /// The screen the page was last told about, so the browser's own tests can
     /// see where the app stands.
     told: u8,
+    /// The set whose long break has been started, so its reward line stays put
+    /// away from the moment the set closed.
+    break_started: Option<u32>,
+    /// Counts the visits back to the timer: the page carries it as its key, so
+    /// a return is a page the frame has not seen and the focus starts afresh on
+    /// the action instead of the capsule that opened the screen left behind.
+    visits: u64,
 }
 
 impl Pocket {
@@ -138,6 +145,8 @@ impl Pocket {
             confirm_leave: false,
             night: saved_night,
             told: 3,
+            break_started: None,
+            visits: 0,
             arrows: [
                 Rc::new(Cell::new((0.0, 0.0))),
                 Rc::new(Cell::new((0.0, 0.0))),
@@ -206,6 +215,10 @@ impl Pocket {
             phase: lang.phase(timer.phase).to_string(),
             hint,
             notice: timer.finished.map(|_| self.notice_line()),
+            won: (timer.phase == Phase::LongBreak
+                && !timer.running
+                && self.break_started != Some(timer.sets))
+                .then(|| lang.set_won(timer.sets)),
             clock: timer.clock(),
             seconds: timer.display_seconds() as u32,
             cycle: timer.cycle,
@@ -319,7 +332,7 @@ impl Pocket {
         let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
         let lang = self.lang;
         custom(move |p, r, s| draw_value_row(p, r, &label, &value, &slot, &arrows, s))
-            .height(Size::Fixed(72.0 * u))
+            .height(Size::Fixed(68.0 * u))
             .fill_width()
             .on_adjust(move |d| Msg::Adjust(field, d))
             .on_press(Msg::Step(field))
@@ -401,7 +414,34 @@ impl Pocket {
             .justify(Justify::SpaceBetween)
             .align(Align::Start)
             .fill_width(),
-            text(lang.length_hint()).style(Type::Caption).role(Role::OnSurfaceVariant).wraps(true),
+            // The footnote reads at 24 with 33 between its lines, its bullets
+            // lined up with the rows' labels.
+            {
+                let lines: Vec<String> =
+                    lang.length_hint().iter().map(|line| line.to_string()).collect();
+                custom(move |p, r, _| {
+                    let d = p.theme.density;
+                    for (i, line) in lines.iter().enumerate() {
+                        let cy =
+                            r.y + (HINT_TOP + HINT_LINE / 2.0 + i as f32 * HINT_STEP) * u;
+                        // The ◎ sits in the font's place for it: a ring and its
+                        // dot, drawn rather than shaped.
+                        let cx = r.x + d.padding + HINT_MARK * u;
+                        p.ring(cx, cy, 7.4 * u, 9.0 * u, 0.0, 360.0, HINT_GREY);
+                        p.circle(cx, cy, 2.6 * u, HINT_GREY);
+                        p.text_mid(
+                            line,
+                            r.x + d.padding + HINT_INDENT * u,
+                            cy,
+                            HINT_TEXT * u,
+                            Weight::Regular,
+                            HINT_GREY,
+                        );
+                    }
+                })
+                .height(Size::Fixed(HINT_LINE * 3.0 * u))
+                .fill_width()
+            },
         ])
         .gap(8.0)
         .fill_width();
@@ -527,7 +567,7 @@ impl rayui::App for Pocket {
             lang.leave_body().into(),
             lang.stay().into(),
             lang.leave().into(),
-            lang.length_hint().into(),
+
             lang.week_line(0, 0, 0),
             "25 分钟".into(),
             "5 个".into(),
@@ -536,6 +576,9 @@ impl rayui::App for Pocket {
             "●".into(),
             "·".into(),
         ];
+        for line in lang.length_hint() {
+            text.push(line.to_string());
+        }
         for minutes in [5, 10, 15, 20, 25, 30, 45, 60] {
             text.push(lang.minutes(minutes));
         }
@@ -551,7 +594,7 @@ impl rayui::App for Pocket {
     fn view(&self) -> Element<Msg> {
         let lang = self.lang;
         let body = match self.screen {
-            Screen::Timer => self.timer_page(),
+            Screen::Timer => self.timer_page().key(self.visits),
             Screen::Lengths => self.lengths_page(),
             Screen::Week => self.week_page(),
         };
@@ -593,7 +636,14 @@ impl rayui::App for Pocket {
 
     fn update(&mut self, msg: Msg, cx: &mut Cx) {
         match msg {
-            Msg::Toggle => self.timer.toggle(),
+            Msg::Toggle => {
+                // Starting the long break puts the reward away for the rest of
+                // it, pausing included.
+                if self.timer.phase == Phase::LongBreak && !self.timer.running {
+                    self.break_started = Some(self.timer.sets);
+                }
+                self.timer.toggle();
+            }
             Msg::Skip => self.timer.skip(),
             Msg::Reset => self.timer.reset(),
             Msg::Skin => {
@@ -618,6 +668,7 @@ impl rayui::App for Pocket {
             Msg::BackToTimer => {
                 self.confirm_leave = false;
                 self.screen = Screen::Timer;
+                self.visits += 1;
             }
             Msg::Adjust(field, dir) => {
                 let mut settings = self.timer.settings;
@@ -779,6 +830,18 @@ const DAY: Skin = Skin {
 /// ring a 2 px line at 30%, the words inside at 50%.
 const RIM: Color = rgba(0xC53F31, 0x80);
 
+/// The settings footnote's grey, and its type: 24 on a 33 step.
+const HINT_GREY: Color = rgb(0x777777);
+const HINT_TEXT: f32 = 31.5;
+const HINT_STEP: f32 = 33.0;
+const HINT_LINE: f32 = 33.0;
+/// The footnote's bullet: its middle in from the label's left, and the text's
+/// start in from the same edge.
+const HINT_MARK: f32 = 13.5;
+/// Where the footnote's first line sits below the buttons, as the mocks place it.
+const HINT_TOP: f32 = 17.0;
+const HINT_INDENT: f32 = 31.0;
+
 /// The two lines under the fruit and over the icon: tomato red at half.
 const HINT_INK: Color = rgba(0xC53F31, 0x80);
 const CAPSULE_INK: Color = rgba(0xC53F31, 0x80);
@@ -864,6 +927,8 @@ struct Face {
     hint: Option<String>,
     /// The notice for a phase that just ended, which takes the same line.
     notice: Option<String>,
+    /// The reward over the dots: the set's tomato, once the set is complete.
+    won: Option<String>,
     clock: String,
     /// Seconds left in the phase; the minute hand sits at their minute mark.
     seconds: u32,
@@ -934,6 +999,14 @@ const MARK_SIZE: f32 = 18.3;
 const MARK_SPACING: f32 = 0.16;
 const DOTS_X: f32 = 70.5;
 const DOTS_Y: f32 = 656.5;
+/// The reward over the dots, in the page's own words at the tally's size: its
+/// left edge and the line it ends on, with a line between when it needs two,
+/// each kept clear of the fruit's left edge at those heights.
+const WON_X: f32 = 61.0;
+const WON_CY: f32 = 620.0;
+const WON_STEP: f32 = 44.0;
+const WON_ROOM_TOP: f32 = 224.0;
+const WON_ROOM: f32 = 280.0;
 const DOT_GAP: f32 = 30.0;
 const DOT_R: f32 = 5.0;
 /// The settings and stats pages set nothing smaller than the home page's own
@@ -1013,6 +1086,8 @@ const WEEK_COL_STEP: f32 = 131.33;
 const WEEK_FLOOR: f32 = 589.0;
 const WEEK_CEIL: f32 = 373.0;
 const TOMATO: f32 = 34.0;
+/// The most tomatoes a day's column stacks, however many sets it finished.
+const WEEK_STACK: u32 = 8;
 const TOMATO_STEP: f32 = 26.0;
 const WEEK_NUM_SIZE: f32 = 38.0;
 /// How far the count stands over the stack's top, and its own half height.
@@ -1021,6 +1096,15 @@ const WEEK_AXIS_Y: f32 = 591.0;
 const WEEK_AXIS_H: f32 = 12.0;
 const WEEK_LABEL_CY: f32 = 635.5;
 const WEEK_LABEL_SIZE: f32 = 40.0;
+
+/// Splits the reward's line after its first exclamation, for a strip of cream
+/// too narrow to hold the whole line at the tally's size.
+fn split_reward(won: &str) -> Option<(&str, &str)> {
+    let mark = won.find(['！', '!'])?;
+    let after = mark + won[mark..].chars().next()?.len_utf8();
+    let (head, tail) = (won[..after].trim(), won[after..].trim());
+    (!tail.is_empty()).then_some((head, tail))
+}
 
 /// Paints the skin's art, the dial on it, and the labels: twelve marks, an hour
 /// hand fixed at twelve and the minute hand at the minutes left, the wash
@@ -1119,6 +1203,26 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     // the countdown's own face.
     glyphs::draw(p, MARK, mark_x, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
     glyphs::draw(p, MARK, mark_x + 0.45 * s, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
+    // The set's reward, one line over the dots when it fits and two when it
+    // does not, each sized to the cream strip the fruit leaves at its height.
+    if let Some(won) = face.won.as_ref() {
+        let want = PHASE_SIZE * s;
+        let one = p.measure(won, want, Weight::Regular);
+        let lines: Vec<(&str, f32)> = match split_reward(won) {
+            Some((head, tail)) if one > WON_ROOM * s => {
+                vec![(head, WON_ROOM_TOP * s), (tail, WON_ROOM * s)]
+            }
+            _ => vec![(won.as_str(), WON_ROOM * s)],
+        };
+        let top = lines.len() as f32 - 1.0;
+        for (index, (line, room)) in lines.iter().enumerate() {
+            let (x, cy) = at(WON_X, WON_CY - (top - index as f32) * WON_STEP);
+            let measured = p.measure(line, want, Weight::Regular);
+            let size = if measured > *room { want * *room / measured } else { want };
+            p.text_mid(line, x, cy, size, Weight::Regular, HINT_INK);
+        }
+    }
+
     for index in 0..face.rounds {
         let (dx, dy) = at(DOTS_X + index as f32 * DOT_GAP, DOTS_Y);
         let filled = index < face.cycle;
@@ -1337,7 +1441,9 @@ fn draw_week(p: &mut Painter, title: &str, line: &str, bars: &[(String, u32)]) {
         let (cx, _) = at(WEEK_COL_X + index as f32 * WEEK_COL_STEP, 0.0);
         // A day's column is the sets it finished, one tomato each; a day with
         // none leaves the floor empty.
-        let total = *count as f32;
+        // A day's stack stops at the eight tomatoes it may earn; a longer day
+        // still writes its true number over the same height.
+        let total = (*count).min(WEEK_STACK) as f32;
         if total > 0.0 {
             // Tall stacks overlap a little less, so the week never climbs into
             // the counts over it.
