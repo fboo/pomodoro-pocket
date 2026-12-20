@@ -1,5 +1,6 @@
-//! The chime that says a phase ended: three rising notes, synthesized the way
-//! rayui makes its interface sounds, so the package still ships no audio files.
+//! The chime that says a phase ended: "beep beep · beep", three blips at one
+//! pitch, synthesized the way rayui makes its interface sounds, so the package
+//! still ships no audio files.
 //!
 //! The audio device is opened the first time the chime plays and left open
 //! afterwards; rayui reuses it for its own clicks and never closes a device it
@@ -7,8 +8,22 @@
 
 use raylib_sys as ffi;
 
-/// The notes in turn: frequency in Hz, seconds and loudness (0–1).
-const NOTES: [(f32, f32, f32); 3] = [(1046.5, 0.14, 0.42), (1318.5, 0.14, 0.42), (1568.0, 0.42, 0.5)];
+/// One blip: frequency in Hz, seconds of sound, loudness (0–1) and the silence
+/// that follows it.
+struct Blip {
+    hz: f32,
+    seconds: f32,
+    gain: f32,
+    rest: f32,
+}
+
+/// The three blips in turn: two close together, then one after a longer breath,
+/// the way the drawings write "beep beep · beep".
+const BLIPS: [Blip; 3] = [
+    Blip { hz: 1046.5, seconds: 0.09, gain: 0.45, rest: 0.07 },
+    Blip { hz: 1046.5, seconds: 0.09, gain: 0.45, rest: 0.24 },
+    Blip { hz: 1046.5, seconds: 0.12, gain: 0.5, rest: 0.0 },
+];
 const RATE: u32 = 44_100;
 
 pub struct Chime {
@@ -77,24 +92,29 @@ impl Drop for Chime {
     }
 }
 
-/// The notes as mono 16-bit samples: a sine with a soft second harmonic, a
-/// short attack and an exponential decay that ends at zero.
+/// The blips as mono 16-bit samples: a sine with a soft second harmonic, a
+/// short attack, a decay that ends at zero, then the blip's rest in silence.
 fn samples() -> Vec<i16> {
     let mut out = Vec::new();
-    for &(hz, seconds, gain) in &NOTES {
+    for blip in &BLIPS {
+        let hz = blip.hz;
+        let seconds = blip.seconds;
+        let gain = blip.gain;
         let n = (seconds * RATE as f32) as usize;
-        let attack = RATE as f32 * 0.004;
-        let release = RATE as f32 * 0.01;
+        let attack = RATE as f32 * 0.003;
+        let release = RATE as f32 * 0.012;
         for i in 0..n {
             let t = i as f32 / RATE as f32;
             let phase = std::f32::consts::TAU * hz * t;
             let tone = phase.sin() + 0.25 * (2.0 * phase).sin();
-            let left = (n - i) as f32;
+            let left = (n - i - 1) as f32;
             let envelope = (i as f32 / attack).min(1.0)
-                * (-4.0 * t / seconds).exp()
+                * (-2.0 * t / seconds).exp()
                 * (left / release).min(1.0);
             out.push((tone / 1.25 * envelope * gain * i16::MAX as f32) as i16);
         }
+        let rest = (blip.rest * RATE as f32) as usize;
+        out.extend(std::iter::repeat(0i16).take(rest));
     }
     out
 }
@@ -104,11 +124,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_chime_is_about_half_a_second_of_audio() {
+    fn the_chime_is_three_blips_about_half_a_second_long() {
         let data = samples();
-        let expected = (NOTES.iter().map(|n| n.1).sum::<f32>() * RATE as f32) as usize;
+        let expected: usize = BLIPS
+            .iter()
+            .map(|b| {
+                (b.seconds * RATE as f32) as usize + (b.rest * RATE as f32) as usize
+            })
+            .sum();
         assert_eq!(data.len(), expected);
         assert!(data.len() > RATE as usize / 2);
+    }
+
+    #[test]
+    fn the_blips_are_split_by_silence() {
+        let data = samples();
+        let audible: Vec<usize> = data
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.abs() > 100)
+            .map(|(i, _)| i)
+            .collect();
+        let gaps = audible
+            .windows(2)
+            .filter(|w| w[1] - w[0] > RATE as usize / 20)
+            .count();
+        assert_eq!(gaps, 2, "three separate blips, two rests between them");
     }
 
     #[test]

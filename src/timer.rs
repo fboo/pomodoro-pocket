@@ -24,6 +24,8 @@ pub struct Timer {
     pub cycle: u8,
     /// Focus sessions finished today.
     pub today: u32,
+    /// Sets finished today: the statistics page gives each one a tomato.
+    pub sets: u32,
     /// The phase that just ended, until the player starts the next one.
     pub finished: Option<Phase>,
     /// How long each phase lasts, and how many make a set.
@@ -46,6 +48,7 @@ impl Timer {
             running: false,
             cycle: 0,
             today,
+            sets: 0,
             finished: None,
             settings,
         }
@@ -60,6 +63,9 @@ impl Timer {
     /// over at its new length, so the digits match what the next session will be.
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings.clamped();
+        // A shorter set than the one in play cannot leave the position past its
+        // last session.
+        self.cycle = self.cycle.min(self.settings.rounds);
         if !self.running {
             self.remaining = self.duration(self.phase);
         } else {
@@ -103,7 +109,12 @@ impl Timer {
         self.running = false;
         self.phase = match self.phase {
             Phase::Focus => Phase::ShortBreak,
-            Phase::ShortBreak | Phase::LongBreak => Phase::Focus,
+            Phase::ShortBreak => Phase::Focus,
+            Phase::LongBreak => {
+                // Leaving the long break unplayed still opens a fresh set.
+                self.cycle = 0;
+                Phase::Focus
+            }
         };
         self.remaining = self.duration(self.phase);
     }
@@ -137,15 +148,22 @@ impl Timer {
         match ended {
             Phase::Focus => {
                 self.today += 1;
-                self.cycle += 1;
+                // The set's position keeps the session that closed it, so the
+                // screen shows a full set during the long break; only the end of
+                // that break empties it again.
+                self.cycle = (self.cycle + 1).min(self.settings.rounds);
                 self.phase = if self.cycle >= self.settings.rounds {
-                    self.cycle = 0;
+                    self.sets += 1;
                     Phase::LongBreak
                 } else {
                     Phase::ShortBreak
                 };
             }
-            Phase::ShortBreak | Phase::LongBreak => {
+            Phase::ShortBreak => {
+                self.phase = Phase::Focus;
+            }
+            Phase::LongBreak => {
+                self.cycle = 0;
                 self.phase = Phase::Focus;
             }
         }
@@ -223,8 +241,47 @@ mod tests {
         run_for(&mut timer, 0.5);
         assert_eq!(timer.phase, Phase::LongBreak);
         assert_eq!(timer.today, 1);
-        assert_eq!(timer.cycle, 0, "a new set starts after the long break");
+        assert_eq!(timer.cycle, 4, "the full set stands until the long break ends");
         assert_eq!(timer.clock(), "15:00");
+        timer.toggle();
+        run_for(&mut timer, 15.0 * 60.0);
+        assert_eq!(timer.phase, Phase::Focus);
+        assert_eq!(timer.cycle, 0, "a new set starts after the long break");
+    }
+
+    #[test]
+    fn only_a_closed_set_counts_as_a_tomato() {
+        let mut timer = classic();
+        timer.cycle = 2;
+        timer.phase = Phase::Focus;
+        timer.remaining = 0.2;
+        timer.running = true;
+        run_for(&mut timer, 0.5);
+        assert_eq!((timer.today, timer.sets), (1, 0), "a mid-set focus is no tomato");
+        timer.phase = Phase::Focus;
+        timer.remaining = 0.2;
+        timer.running = true;
+        run_for(&mut timer, 0.5);
+        assert_eq!(timer.phase, Phase::LongBreak);
+        assert_eq!((timer.today, timer.sets), (2, 1), "closing the set is one tomato");
+    }
+
+    #[test]
+    fn skipping_the_long_break_also_starts_a_new_set() {
+        let mut timer = classic();
+        timer.cycle = 4;
+        timer.phase = Phase::LongBreak;
+        timer.skip();
+        assert_eq!(timer.phase, Phase::Focus);
+        assert_eq!(timer.cycle, 0);
+    }
+
+    #[test]
+    fn a_shorter_set_never_leaves_the_position_past_its_end() {
+        let mut timer = classic();
+        timer.cycle = 3;
+        timer.set_settings(Settings { rounds: 2, ..Settings::default() });
+        assert_eq!(timer.cycle, 2);
     }
 
     #[test]

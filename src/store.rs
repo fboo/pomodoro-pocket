@@ -16,6 +16,17 @@ const VERSION: &str = "v2";
 /// Days kept for the chart: a month fits the file in well under a kilobyte.
 const HISTORY_DAYS: usize = 30;
 
+/// One day on the week's chart: what it finished, and how many sets that came to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Day {
+    /// The local date, `YYYY-MM-DD`.
+    pub key: String,
+    /// Focus sessions finished that day.
+    pub focus: u32,
+    /// Sets finished that day — one tomato each on the statistics page.
+    pub sets: u32,
+}
+
 /// What the save file holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
@@ -23,28 +34,46 @@ pub struct Saved {
     pub day: String,
     /// Focus sessions finished on `day`.
     pub today: u32,
+    /// Sets finished on `day`.
+    pub sets: u32,
+    /// Focus sessions finished in the set that is under way, so a restart keeps
+    /// the dots where they were.
+    pub cycle: u8,
     /// The lengths the player chose.
     pub settings: Settings,
     /// Whether the timer is lit for the night.
     pub night: bool,
-    /// Finished sessions per day, oldest first, `YYYY-MM-DD` keys.
-    pub history: Vec<(String, u32)>,
+    /// Finished sessions and sets per day, oldest first, `YYYY-MM-DD` keys.
+    pub history: Vec<Day>,
 }
 
 impl Saved {
     /// A fresh save: today's date, nothing done, the classic lengths.
     pub fn first(day: String) -> Saved {
-        Saved { day, today: 0, settings: Settings::default(), night: false, history: Vec::new() }
+        Saved {
+            day,
+            today: 0,
+            sets: 0,
+            cycle: 0,
+            settings: Settings::default(),
+            night: false,
+            history: Vec::new(),
+        }
     }
 
     /// Writes today's tally into the history, and drops the days that fell out
     /// of the kept month.
     pub fn record_today(&mut self) {
-        match self.history.iter_mut().find(|(day, _)| *day == self.day) {
-            Some(entry) => entry.1 = self.today,
-            None => self.history.push((self.day.clone(), self.today)),
+        match self.history.iter_mut().find(|entry| entry.key == self.day) {
+            Some(entry) => {
+                entry.focus = self.today;
+                entry.sets = self.sets;
+            }
+            None => self
+                .history
+                .push(Day { key: self.day.clone(), focus: self.today, sets: self.sets }),
         }
-        self.history.sort_by(|a, b| a.0.cmp(&b.0));
+        self.history.sort_by(|a, b| a.key.cmp(&b.key));
         if self.history.len() > HISTORY_DAYS {
             let drop = self.history.len() - HISTORY_DAYS;
             self.history.drain(..drop);
@@ -53,12 +82,17 @@ impl Saved {
 
     /// The last `n` days ending today, oldest first, with the days that have no
     /// entry counted as zero.
-    pub fn recent(&self, n: usize) -> Vec<(String, u32)> {
+    pub fn recent(&self, n: usize) -> Vec<Day> {
         let mut out = Vec::with_capacity(n);
         for back in (0..n as i64).rev() {
             let key = add_days(&self.day, -back);
-            let count = self.history.iter().find(|(day, _)| *day == key).map_or(0, |e| e.1);
-            out.push((key, count));
+            let day = self
+                .history
+                .iter()
+                .find(|entry| entry.key == key)
+                .cloned()
+                .unwrap_or(Day { key: key.clone(), ..Day::default() });
+            out.push(day);
         }
         out
     }
@@ -97,6 +131,8 @@ fn parse(text: &str, day: String) -> Saved {
         saved.today = lines.next().and_then(|line| line.trim().parse().ok()).unwrap_or(0);
         return saved;
     }
+    let mut history: Vec<(String, u32, Option<u32>)> = Vec::new();
+    let mut counted_sets = false;
     for line in lines {
         let mut parts = line.split_whitespace();
         let Some(key) = parts.next() else { continue };
@@ -107,6 +143,11 @@ fn parse(text: &str, day: String) -> Saved {
                 }
             }
             "today" => saved.today = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+            "sets" => {
+                saved.sets = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                counted_sets = true;
+            }
+            "set" => saved.cycle = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0),
             "focus" => set(&mut saved.settings.focus_min, parts.next()),
             "short" => set(&mut saved.settings.short_min, parts.next()),
             "long" => set(&mut saved.settings.long_min, parts.next()),
@@ -116,7 +157,10 @@ fn parse(text: &str, day: String) -> Saved {
             "hist" => {
                 if let (Some(day), Some(count)) = (parts.next(), parts.next()) {
                     if let Ok(count) = count.parse::<u32>() {
-                        saved.history.push((day.to_string(), count));
+                        // A line written before sets were counted carries the
+                        // sessions only; the sets are worked out below.
+                        let sets = parts.next().and_then(|v| v.parse::<u32>().ok());
+                        history.push((day.to_string(), count, sets));
                     }
                 }
             }
@@ -124,7 +168,18 @@ fn parse(text: &str, day: String) -> Saved {
         }
     }
     saved.settings = saved.settings.clamped();
-    saved.history.sort_by(|a, b| a.0.cmp(&b.0));
+    saved.cycle = saved.cycle.min(saved.settings.rounds);
+    let per_set = saved.settings.rounds.max(1) as u32;
+    saved.history = history
+        .into_iter()
+        .map(|(key, focus, sets)| Day { key, focus, sets: sets.unwrap_or(focus / per_set) })
+        .collect();
+    saved.history.sort_by(|a, b| a.key.cmp(&b.key));
+    if !counted_sets {
+        // A save written before sets were counted keeps the sets the day's
+        // sessions add up to, so today's chart does not drop a tomato.
+        saved.sets = saved.history.iter().find(|d| d.key == saved.day).map_or(0, |d| d.sets);
+    }
     saved
 }
 
@@ -145,6 +200,8 @@ pub fn save(saved: &Saved) -> std::io::Result<()> {
     text.push('\n');
     text.push_str(&format!("day {}\n", saved.day));
     text.push_str(&format!("today {}\n", saved.today));
+    text.push_str(&format!("sets {}\n", saved.sets));
+    text.push_str(&format!("set {}\n", saved.cycle));
     let s = saved.settings;
     text.push_str(&format!("focus {}\n", s.focus_min));
     text.push_str(&format!("short {}\n", s.short_min));
@@ -152,8 +209,8 @@ pub fn save(saved: &Saved) -> std::io::Result<()> {
     text.push_str(&format!("rounds {}\n", s.rounds));
     text.push_str(&format!("chime {}\n", u8::from(s.chime)));
     text.push_str(&format!("night {}\n", u8::from(saved.night)));
-    for (day, count) in &saved.history {
-        text.push_str(&format!("hist {} {}\n", day, count));
+    for day in &saved.history {
+        text.push_str(&format!("hist {} {} {}\n", day.key, day.focus, day.sets));
     }
     let temporary = dir.join(format!("{FILE}.tmp"));
     fs::write(&temporary, text)?;
@@ -286,8 +343,13 @@ mod tests {
         let dir = temp_dir("roundtrip");
         let mut saved = Saved::first(today_key());
         saved.today = 3;
+        saved.sets = 1;
+        saved.cycle = 2;
         saved.settings = Settings { focus_min: 50, short_min: 10, long_min: 30, rounds: 2, chime: false };
-        saved.history = vec![(add_days(&saved.day, -1), 2), (saved.day.clone(), 3)];
+        saved.history = vec![
+            Day { key: add_days(&saved.day, -1), focus: 2, sets: 1 },
+            Day { key: saved.day.clone(), focus: 3, sets: 1 },
+        ];
         save(&saved).unwrap();
         assert_eq!(load(), saved);
         fs::remove_dir_all(&dir).unwrap();
@@ -305,25 +367,47 @@ mod tests {
     }
 
     #[test]
+    fn a_history_line_without_sets_counts_whole_sets() {
+        let _guard = SAVE_DIR_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("legacyhist");
+        fs::write(
+            dir.join(FILE),
+            "v2\nday 2026-12-18\ntoday 3\nrounds 4\nhist 2026-12-17 9\n",
+        )
+        .unwrap();
+        let saved = load();
+        let day = saved.history.iter().find(|day| day.key == "2026-12-17").unwrap();
+        assert_eq!((day.focus, day.sets), (9, 2), "nine sessions at four a set is two sets");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_recent_week_fills_the_days_without_an_entry() {
         let mut saved = Saved::first("2026-12-18".into());
-        saved.history = vec![("2026-12-16".into(), 2), ("2026-12-18".into(), 5)];
+        saved.history = vec![
+            Day { key: "2026-12-16".into(), focus: 8, sets: 2 },
+            Day { key: "2026-12-18".into(), focus: 20, sets: 5 },
+        ];
         let week = saved.recent(7);
         assert_eq!(week.len(), 7);
-        assert_eq!(week[6], ("2026-12-18".into(), 5));
-        assert_eq!(week[4], ("2026-12-16".into(), 2));
-        assert_eq!(week[3], ("2026-12-15".into(), 0));
-        assert_eq!(week[0].0, "2026-12-12");
+        assert_eq!((week[6].focus, week[6].sets), (20, 5));
+        assert_eq!((week[4].focus, week[4].sets), (8, 2));
+        assert_eq!((week[3].focus, week[3].sets), (0, 0));
+        assert_eq!(week[0].key, "2026-12-12");
     }
 
     #[test]
     fn the_history_keeps_a_month() {
         let mut saved = Saved::first("2026-12-18".into());
         for back in 0..40 {
-            saved.history.push((add_days("2026-12-18", -back), back as u32));
+            saved.history.push(Day {
+                key: add_days("2026-12-18", -back),
+                focus: back as u32,
+                sets: 0,
+            });
         }
         saved.record_today();
         assert_eq!(saved.history.len(), HISTORY_DAYS);
-        assert_eq!(saved.history.last().unwrap().0, "2026-12-18");
+        assert_eq!(saved.history.last().unwrap().key, "2026-12-18");
     }
 }

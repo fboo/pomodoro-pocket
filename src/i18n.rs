@@ -30,7 +30,7 @@ impl Lang {
             (Lang::En, Phase::ShortBreak) => "Short break",
             (Lang::En, Phase::LongBreak) => "Long break",
             (Lang::Zh, Phase::Focus) => "专注",
-            (Lang::Zh, Phase::ShortBreak) => "短休",
+            (Lang::Zh, Phase::ShortBreak) => "休息",
             (Lang::Zh, Phase::LongBreak) => "长休",
         }
     }
@@ -46,18 +46,18 @@ impl Lang {
     }
 
     /// The line above the digits once a focus session has ended.
-    pub fn did_focus(self, done: u8, rounds: u8) -> String {
+    pub fn did_focus(self) -> &'static str {
         match self {
-            Lang::En => format!("Focus {done}/{rounds} done, break"),
-            Lang::Zh => format!("专注 {done}/{rounds} 完成，休息"),
+            Lang::En => "Well done · take a break",
+            Lang::Zh => "辛苦了！休息一下",
         }
     }
 
     /// The line above the digits once a break has ended.
     pub fn did_break(self) -> &'static str {
         match self {
-            Lang::En => "Break done, back to focus",
-            Lang::Zh => "休息完成，继续专注",
+            Lang::En => "Break over · keep going",
+            Lang::Zh => "休息结束！继续加油～",
         }
     }
 
@@ -78,10 +78,26 @@ impl Lang {
     pub fn today(self, count: u32) -> String {
         match self {
             Lang::En => match count {
-                1 => "1 session done today".into(),
-                n => format!("{n} sessions done today"),
+                1 => "1 tomato today".into(),
+                n => format!("{n} tomatoes today"),
             },
-            Lang::Zh => format!("今天已完成 {count} 个"),
+            Lang::Zh => format!("今日战绩 {count} 个番茄"),
+        }
+    }
+
+    /// The line over the icon while the long break of a closed set runs.
+    pub fn long_break(self) -> &'static str {
+        match self {
+            Lang::En => "You did it · take a long rest",
+            Lang::Zh => "休息～休息一会儿",
+        }
+    }
+
+    /// The line over the icon once the set's last session has closed it.
+    pub fn set_closed(self) -> &'static str {
+        match self {
+            Lang::En => "Set complete · well done",
+            Lang::Zh => "恭喜！本组完结",
         }
     }
 
@@ -102,13 +118,6 @@ impl Lang {
             (Lang::En, _) => "Ready for the next session",
             (Lang::Zh, Phase::Focus) => "起身活动一下",
             (Lang::Zh, _) => "准备下一轮",
-        }
-    }
-
-    pub fn step_of_set(self, cycle: u8, rounds: u8) -> String {
-        match self {
-            Lang::En => format!("Set {}/{}", cycle, rounds),
-            Lang::Zh => format!("第 {}/{} 个", cycle, rounds),
         }
     }
 
@@ -230,29 +239,29 @@ impl Lang {
     /// The statistics screen.
     pub fn week_title(self) -> &'static str {
         match self {
-            Lang::En => "Last 7 days",
-            Lang::Zh => "近 7 天",
+            Lang::En => "This week, 7 days",
+            Lang::Zh => "本周7日战绩",
         }
     }
 
-    pub fn week_total(self, total: u32) -> String {
+    /// What the week adds up to, its best day, and what a tomato stands for.
+    pub fn week_line(self, total: u32, best: u32, day: u8) -> String {
         match self {
-            Lang::En => format!("{total} sessions this week"),
-            Lang::Zh => format!("本周共 {total} 个"),
-        }
-    }
-
-    pub fn week_best(self, best: u32) -> String {
-        match self {
-            Lang::En => format!("Best day {best}"),
-            Lang::Zh => format!("最多一天 {best} 个"),
+            Lang::En => format!(
+                "{total} sets this week, best day {} {best}, one tomato a set",
+                self.weekday(day)
+            ),
+            Lang::Zh => format!(
+                "本周共完成 {total} 组，最多一天是周{} {best} 组，每完成一组得 1 个番茄",
+                self.weekday(day)
+            ),
         }
     }
 
     pub fn nothing_yet(self) -> &'static str {
         match self {
-            Lang::En => "Finish a focus session and it shows up here.",
-            Lang::Zh => "完成一次专注，这里就会有记录。",
+            Lang::En => "Finish a set and it shows up here.",
+            Lang::Zh => "完成一组专注，这里就会有记录。",
         }
     }
 

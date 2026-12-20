@@ -13,12 +13,15 @@ mod timer;
 use chime::Chime;
 use i18n::Lang;
 use rayui::geom::Rect;
+use rayui::icons;
+use std::cell::Cell;
+use std::rc::Rc;
 use rayui::images::{Fit, ImageSource, Key};
 use rayui::paint::Painter;
 use rayui::platform::status::Status;
 use raylib_sys::Color;
 use rayui::prelude::*;
-use rayui::theme::{alpha, rgb, rgba, ColorScheme, TextStyle, Theme};
+use rayui::theme::{rgb, rgba, ColorScheme, TextStyle, Theme};
 use settings::{Field, Settings};
 use timer::{Phase, Timer};
 
@@ -42,6 +45,8 @@ enum Msg {
     OpenWeek,
     BackToTimer,
     Adjust(Field, i8),
+    /// A click on a settings row: the row decides left or right by the mouse.
+    Step(Field),
     Defaults,
     /// Switches between the day and the night.
     Skin,
@@ -57,7 +62,7 @@ struct Pocket {
     last_now: f64,
     /// When the day was last checked for a rollover.
     last_day_check: f64,
-    /// The line under the tally, shown for a few seconds after a phase ends.
+    /// The line under the countdown, shown for a few seconds after a phase ends.
     toast: Option<String>,
     toast_since: f64,
     /// The hour, the battery and the controllers the header shows, and when it
@@ -69,12 +74,19 @@ struct Pocket {
     confirm_leave: bool,
     /// Whether the timer wears the night skin.
     night: bool,
+    /// Where each settings row last drew its two arrows, so a click can tell
+    /// them apart; filled by the paint, read by the click.
+    arrows: [Rc<Cell<(f32, f32)>>; 4],
 }
 
 impl Pocket {
     fn new() -> Pocket {
         let saved = store::load();
         let mut timer = Timer::new(saved.today, saved.settings);
+        // The set carries on across restarts, so the dots and the set line keep
+        // their place instead of dropping back to the start.
+        timer.cycle = saved.cycle.min(timer.settings.rounds);
+        timer.sets = saved.sets;
         // Screenshots and scripted checks can open on a given moment:
         // POMODORO_DEMO="focus,754,3,2,1,focus" is phase, seconds left, today,
         // set position, running, and the phase that just ended.
@@ -122,17 +134,30 @@ impl Pocket {
             last_finished: None,
             confirm_leave: false,
             night: saved_night,
+            arrows: [
+                Rc::new(Cell::new((0.0, 0.0))),
+                Rc::new(Cell::new((0.0, 0.0))),
+                Rc::new(Cell::new((0.0, 0.0))),
+                Rc::new(Cell::new((0.0, 0.0))),
+            ],
         }
     }
 
-    /// Writes the tally, the lengths and the history into the save file.
+    /// Writes the tally, the set's place, the lengths and the history into the
+    /// save file.
     fn persist(&mut self) {
         let settings = self.timer.settings;
-        if self.timer.today == self.saved.today && settings == self.saved.settings {
+        let unchanged = self.timer.today == self.saved.today
+            && self.timer.sets == self.saved.sets
+            && settings == self.saved.settings
+            && self.timer.cycle == self.saved.cycle;
+        if unchanged {
             return;
         }
         self.saved.today = self.timer.today;
+        self.saved.sets = self.timer.sets;
         self.saved.settings = settings;
+        self.saved.cycle = self.timer.cycle;
         self.saved.record_today();
         let _ = store::save(&self.saved);
     }
@@ -142,23 +167,19 @@ impl Pocket {
         self.saved
             .recent(7)
             .into_iter()
-            .map(|(day, count)| (count, store::weekday(&day).unwrap_or(0)))
+            .map(|day| (day.sets, store::weekday(&day.key).unwrap_or(0)))
             .collect()
     }
 
-    /// The line above the digits: the phase, or what just ended.
-    fn face_line(&self) -> String {
+    /// The line above the digits once a phase has ended.
+    fn notice_line(&self) -> String {
         let lang = self.lang;
         let timer = &self.timer;
         match timer.finished {
-            Some(Phase::Focus) => {
-                // The set restarts at zero after its last focus session, so the
-                // finished count is the full set in that case.
-                let done = if timer.cycle == 0 { timer.settings.rounds } else { timer.cycle };
-                lang.did_focus(done, timer.settings.rounds)
-            }
+            Some(Phase::Focus) if timer.phase == Phase::LongBreak => lang.set_closed().into(),
+            Some(Phase::Focus) => lang.did_focus().into(),
             Some(_) => lang.did_break().into(),
-            None => lang.phase(timer.phase).into(),
+            None => String::new(),
         }
     }
 
@@ -168,44 +189,50 @@ impl Pocket {
         let (width, _) = viewport();
         let u = width / 1024.0;
 
+        // Only a running long break writes over the icon; a short break and both
+        // countdowns leave the line empty, and a phase that just ended puts its
+        // notice there instead.
+        let hint = match (timer.finished, timer.phase) {
+            (None, Phase::LongBreak) => Some(lang.long_break().to_string()),
+            _ => None,
+        };
         let face = Face {
             title: self.lang.title().to_string(),
             status: self.status.clone(),
-            line: self.face_line(),
-            notice: timer.finished.is_some(),
+            phase: lang.phase(timer.phase).to_string(),
+            hint,
+            notice: timer.finished.map(|_| self.notice_line()),
             clock: timer.clock(),
-            tally: lang.today(timer.today),
             seconds: timer.display_seconds() as u32,
             cycle: timer.cycle,
             rounds: timer.settings.rounds,
+            icon: if timer.phase == Phase::Focus { &ICON_FOCUS } else { &ICON_BREAK },
             skin: skin_of(self.night),
             night: self.night,
             labels: [
-                lang.main_action(timer.running).to_string(),
-                lang.skip().to_string(),
                 lang.reset().to_string(),
+                lang.skip().to_string(),
+                lang.main_action(timer.running).to_string(),
                 lang.settings().to_string(),
                 lang.stats().to_string(),
             ],
         };
         let art = custom(move |p, r, _| draw_face(p, r, &face)).fill();
 
-        // Five capsules on the red, at the mocks' place and size: the first one
-        // filled with the cream and lettered in the page's red, the other four
-        // outlined, their lettering painted into the art so it can carry the
-        // mocks' faded cream.
+        // Five capsules on the right, in the mocks' place and size: the two
+        // steering ones, the action itself — wider, taller and filled — then the
+        // two that open the other screens. Every rim and lettering is painted
+        // into the art, so all five are lettered at the mocks' size and colour.
         let label = TextStyle::new(BUTTON_TEXT * u, Weight::Regular);
-        let button = |text: &str| {
+        let capsule = |text: &'static str, w: f32, h: f32| {
             button(text)
                 .text_style(label)
-                .width(Size::Fixed(BUTTON_W * u))
-                .height(Size::Fixed(BUTTON_H * u))
+                .width(Size::Fixed(w * u))
+                .height(Size::Fixed(h * u))
         };
         // The column starts at the mocks' first capsule; the body already sits
         // below the page's top bar and its own padding.
-        let top = BUTTON_TOP * u - self.theme().density.top_bar - 4.0;
-        // Five empty capsules: the cream one and every label are painted into
-        // the art, so all five are lettered at the mocks' size and colour.
+        let top = CAPSULE_TOP * u - self.theme().density.top_bar - 4.0;
         // The day and night switch, lettered into the art like the capsules.
         let switch = button("")
             .button_style(ButtonStyle::Text)
@@ -215,59 +242,150 @@ impl Pocket {
         // X swaps the light wherever the focus is, so every focusable on the page
         // carries it; Y opens the settings from anywhere.
         let lights = lang.lights();
-        let buttons = column([
-            // The filled capsule's rim and lettering are the art's alone.
-            button("")
+        let capsules = column([
+            capsule("", CAPSULE_W, CAPSULE_H)
+                .button_style(ButtonStyle::Text)
+                .on_press(Msg::Reset)
+                .on_secondary(Msg::Skin, lights),
+            capsule("", CAPSULE_W, CAPSULE_H)
+                .button_style(ButtonStyle::Text)
+                .on_press(Msg::Skip)
+                .on_secondary(Msg::Skin, lights),
+            // The action is the framework's filled capsule: its own rim, ring
+            // and lettering, so it can hold the focus and read on both skins.
+            capsule("", ACTION_W, ACTION_H)
                 .button_style(ButtonStyle::Text)
                 .autofocus()
                 .on_press(Msg::Toggle)
                 .on_secondary(Msg::Skin, lights),
-            button("").button_style(ButtonStyle::Outlined).on_press(Msg::Skip).on_secondary(Msg::Skin, lights),
-            button("").button_style(ButtonStyle::Outlined).on_press(Msg::Reset).on_secondary(Msg::Skin, lights),
-            button("")
-                .button_style(ButtonStyle::Outlined)
+            capsule("", CAPSULE_W, CAPSULE_H)
+                .button_style(ButtonStyle::Text)
                 .on_press(Msg::OpenLengths)
                 .on_secondary(Msg::Skin, lights),
-            button("").button_style(ButtonStyle::Outlined).on_press(Msg::OpenWeek).on_secondary(Msg::Skin, lights),
-            row([switch.on_secondary(Msg::Skin, lights)]).justify(Justify::End).fill_width(),
+            capsule("", CAPSULE_W, CAPSULE_H)
+                .button_style(ButtonStyle::Text)
+                .on_press(Msg::OpenWeek)
+                .on_secondary(Msg::Skin, lights),
         ])
-        .gap(BUTTON_GAP * u)
-        .width(Size::Fixed(BUTTON_W * u))
-        .fill_height()
-        .justify(Justify::Start)
-        .padding(Insets { top, ..Insets::ZERO });
+        .gap(CAPSULE_GAP * u)
+        .width(Size::Fixed(ACTION_W * u))
+        .align(Align::Center)
+        .justify(Justify::Start);
 
-        let side = row([buttons]).justify(Justify::End).fill();
+        // The switch sits under the capsules, flush with their right edge.
+        let switch_row = row([switch.on_secondary(Msg::Skin, lights)])
+            .justify(Justify::End)
+            .width(Size::Fixed(CAPSULE_W * u));
+
+        let side = column([capsules, switch_row])
+            .gap(SWITCH_GAP * u)
+            .width(Size::Fixed(ACTION_W * u))
+            .align(Align::Center)
+            .justify(Justify::Start)
+            .fill_height()
+            .padding(Insets { top, ..Insets::ZERO });
+
+        let side = row([side]).justify(Justify::End).fill();
 
         stack([art, side]).fill().on_tertiary(Msg::OpenLengths, lang.settings()).into()
+    }
+
+    /// The index of a settings row's arrow record.
+    fn arrows_of(field: Field) -> Option<usize> {
+        match field {
+            Field::Focus => Some(0),
+            Field::Short => Some(1),
+            Field::Long => Some(2),
+            Field::Rounds => Some(3),
+            Field::Chime => None,
+        }
+    }
+
+    /// A settings row a pointer can step both ways: the value sits between two
+    /// arrows, and a click on either one moves the value that way, while the
+    /// row itself keeps the frame's left and right for the pad.
+    fn value_row(
+        &self,
+        label: String,
+        value: String,
+        field: Field,
+        slot: Rc<Vec<String>>,
+        u: f32,
+    ) -> Element<Msg> {
+        let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
+        custom(move |p, r, s| draw_value_row(p, r, &label, &value, &slot, &arrows, s))
+            .height(Size::Fixed(72.0 * u))
+            .fill_width()
+            .on_adjust(move |d| Msg::Adjust(field, d))
+            .on_press(Msg::Step(field))
     }
 
     fn lengths_page(&self) -> Element<Msg> {
         let lang = self.lang;
         let s = self.timer.settings;
+        let u = viewport().0 / 1024.0;
+        // The arrows sit at fixed places, so a value that grows or shrinks never
+        // moves the arrow under the pointer: the slot is as wide as the longest
+        // value the four rows can show.
+        let slot = Rc::new(vec![
+            lang.minutes(settings::FOCUS_RANGE.1),
+            lang.minutes(settings::SHORT_RANGE.1),
+            lang.minutes(settings::LONG_RANGE.1),
+            lang.sessions(settings::ROUNDS_RANGE.1),
+        ]);
         let rows = column([
-            list_row(lang.focus_len())
-                .choice(lang.minutes(s.focus_min))
-                .autofocus()
-                .on_adjust(move |d| Msg::Adjust(Field::Focus, d)),
-            list_row(lang.short_len())
-                .choice(lang.minutes(s.short_min))
-                .on_adjust(move |d| Msg::Adjust(Field::Short, d)),
-            list_row(lang.long_len())
-                .choice(lang.minutes(s.long_min))
-                .on_adjust(move |d| Msg::Adjust(Field::Long, d)),
-            list_row(lang.rounds_row())
-                .choice(lang.sessions(s.rounds))
-                .on_adjust(move |d| Msg::Adjust(Field::Rounds, d)),
+            self.value_row(
+                lang.focus_len().to_string(),
+                lang.minutes(s.focus_min),
+                Field::Focus,
+                slot.clone(),
+                u,
+            )
+            .autofocus(),
+            self.value_row(
+                lang.short_len().to_string(),
+                lang.minutes(s.short_min),
+                Field::Short,
+                slot.clone(),
+                u,
+            ),
+            self.value_row(
+                lang.long_len().to_string(),
+                lang.minutes(s.long_min),
+                Field::Long,
+                slot.clone(),
+                u,
+            ),
+            self.value_row(
+                lang.rounds_row().to_string(),
+                lang.sessions(s.rounds),
+                Field::Rounds,
+                slot.clone(),
+                u,
+            ),
             list_row(lang.chime_row())
                 .with_switch(s.chime)
                 .on_press(Msg::Adjust(Field::Chime, 1)),
+            // The pair sits at the row's two ends, and the frame finds the
+            // pad's way by rectangles alone: side by side on one line, the far
+            // button scores behind the rows overhead, so Down would never cross
+            // to it. Letting the right-hand one drop two pixels — invisible at
+            // this width — gives Down a step to take.
             row([
                 button(lang.defaults()).button_style(ButtonStyle::Outlined).on_press(Msg::Defaults),
-                button(lang.done()).button_style(ButtonStyle::Filled).on_press(Msg::BackToTimer),
+                column([
+                    custom(move |_, _, _| {})
+                        .width(Size::Fixed(1.0 * u))
+                        .height(Size::Fixed(2.0 * u)),
+                    button(lang.done())
+                        .button_style(ButtonStyle::Filled)
+                        .on_press(Msg::BackToTimer),
+                ]),
             ])
             .gap(14.0)
-            .justify(Justify::Center),
+            .justify(Justify::SpaceBetween)
+            .align(Align::Start)
+            .fill_width(),
             text(lang.length_hint()).style(Type::Caption).role(Role::OnSurfaceVariant).wraps(true),
         ])
         .gap(8.0)
@@ -277,72 +395,26 @@ impl Pocket {
 
     fn week_page(&self) -> Element<Msg> {
         let lang = self.lang;
-        let k = viewport().0 / 1024.0;
         let week = self.week();
         let total: u32 = week.iter().map(|(count, _)| *count).sum();
         let best = week.iter().map(|(count, _)| *count).max().unwrap_or(0);
+        // On a tie the later day names the best one, as a reader would.
+        let best_day = week
+            .iter()
+            .rev()
+            .max_by_key(|(count, _)| *count)
+            .map(|(_, weekday)| *weekday)
+            .unwrap_or(0);
+        // A day's column is the sets it finished, one tomato each.
         let bars: Vec<(String, u32)> =
             week.iter().map(|(count, weekday)| (lang.weekday(*weekday).to_string(), *count)).collect();
-        let has_any = week.iter().any(|(count, _)| *count > 0);
-
-        let chart = custom(move |p, r, _| {
-            let c = p.colors();
-            let label_h = PAGE_TEXT * 1.3 * k;
-            let top = r.y + PAGE_TEXT * 0.9 * k;
-            let bottom = r.y + r.h - label_h;
-            let area = (bottom - top).max(1.0);
-            let max = bars.iter().map(|(_, n)| *n).max().unwrap_or(0).max(1) as f32;
-            let slot = r.w / bars.len() as f32;
-            let bar_w = (slot * 0.5).min(44.0 * k);
-            for (i, (label, count)) in bars.iter().enumerate() {
-                let cx = r.x + slot * (i as f32 + 0.5);
-                let today = i + 1 == bars.len();
-                let h = (*count as f32 / max * area).max(if *count > 0 { 8.0 } else { 3.0 });
-                let color = if today {
-                    c.primary
-                } else {
-                    alpha(if *count > 0 { c.primary } else { c.outline }, 0.35)
-                };
-                p.rect(cx - bar_w / 2.0, bottom - h, bar_w, h, 8.0, color);
-                if *count > 0 {
-                    p.text_center(
-                        &count.to_string(),
-                        cx,
-                        bottom - h - PAGE_TEXT * 0.55 * k,
-                        PAGE_TEXT * k,
-                        Weight::Bold,
-                        c.on_surface,
-                    );
-                }
-                p.text_center(
-                    label,
-                    cx,
-                    bottom + label_h / 2.0,
-                    PAGE_TEXT * k,
-                    Weight::Regular,
-                    if today { c.primary_bright } else { c.on_surface_variant },
-                );
-            }
-        })
-        .fill_width()
-        .height(Size::Fixed(250.0 * k));
-
-        let totals = row([
-            text(lang.week_total(total)).style(Type::Caption).role(Role::OnSurfaceVariant),
-            text(lang.week_best(best)).style(Type::Caption).role(Role::OnSurfaceVariant),
-        ])
-        .gap(22.0 * k)
-        .justify(Justify::Center);
-        // The heading keeps the line over the week's two totals: "近 7 天" first,
-        // then what it adds up to.
-        let heading =
-            column([text(lang.week_title()).style(Type::Headline), totals]).gap(4.0 * k).center();
-
-        let mut lines = column([heading, chart]).gap(14.0 * k).center().fill_width();
-        if !has_any {
-            lines = lines.child(text(lang.nothing_yet()).style(Type::Body).role(Role::OnSurfaceVariant));
-        }
-        lines.into()
+        let title = lang.week_title().to_string();
+        let line = if total == 0 {
+            lang.nothing_yet().to_string()
+        } else {
+            lang.week_line(total, best, best_day)
+        };
+        custom(move |p, _r, _| draw_week(p, &title, &line, &bars)).fill().into()
     }
 }
 
@@ -420,6 +492,10 @@ impl rayui::App for Pocket {
             lang.nothing_yet().into(),
             lang.today(0),
             lang.today(8),
+            lang.did_focus().to_string(),
+            lang.did_break().to_string(),
+            lang.set_closed().to_string(),
+            lang.long_break().to_string(),
             lang.time_is_up(Phase::Focus).into(),
             lang.time_is_up(Phase::ShortBreak).into(),
             lang.finished_toast(Phase::Focus).into(),
@@ -429,9 +505,7 @@ impl rayui::App for Pocket {
             lang.stay().into(),
             lang.leave().into(),
             lang.length_hint().into(),
-            lang.week_total(0),
-            lang.week_best(0),
-            lang.step_of_set(1, 4),
+            lang.week_line(0, 0, 0),
             "25 分钟".into(),
             "5 个".into(),
             "00:00".into(),
@@ -476,8 +550,9 @@ impl rayui::App for Pocket {
         .body(body)
         .on_back(back);
         if self.screen == Screen::Timer {
-            // The capsules sit at the mocks' right margin, 60 of 1024.
-            page = page.margin(60.0 * viewport().0 / 1024.0);
+            // The capsules sit at the mocks' right margin: 39 of 1024, so the
+            // action's 140 wide capsule is flush with their column.
+            page = page.margin(COLUMN_MARGIN * viewport().0 / 1024.0);
         }
         if self.confirm_leave && self.screen == Screen::Timer {
             page.overlay(Some(
@@ -527,6 +602,18 @@ impl rayui::App for Pocket {
                     self.timer.set_settings(settings);
                 }
             }
+            Msg::Step(field) => {
+                // A click lands on one row: the arrows themselves step that
+                // way, anywhere else on the row steps up, as a click always has.
+                let dir = match Self::arrows_of(field) {
+                    Some(i) => arrow_step(mouse_x(), self.arrows[i].get()),
+                    None => 1,
+                };
+                let mut settings = self.timer.settings;
+                if settings.adjust(field, dir) {
+                    self.timer.set_settings(settings);
+                }
+            }
             Msg::Defaults => {
                 let settings = Settings { chime: self.timer.settings.chime, ..Settings::default() };
                 self.timer.set_settings(settings);
@@ -550,7 +637,11 @@ impl rayui::App for Pocket {
             changed = true;
         }
 
-        if self.timer.finished.is_some() && self.timer.today != self.saved.today {
+        if self.timer.finished.is_some()
+            && (self.timer.today != self.saved.today
+                || self.timer.sets != self.saved.sets
+                || self.timer.cycle != self.saved.cycle)
+        {
             self.persist();
         }
         if self.timer.finished != self.last_finished {
@@ -564,6 +655,13 @@ impl rayui::App for Pocket {
                 changed = true;
             }
         }
+        // The right button is the pointer's B: it leaves the other screens for
+        // the timer, the way the pad's back does.
+        if self.screen != Screen::Timer && right_clicked() {
+            self.screen = Screen::Timer;
+            self.confirm_leave = false;
+            changed = true;
+        }
         if self.toast.is_some() && cx.now - self.toast_since > 4.0 {
             self.toast = None;
             changed = true;
@@ -575,7 +673,9 @@ impl rayui::App for Pocket {
             if key != self.saved.day {
                 self.saved.day = key;
                 self.saved.today = 0;
+                self.saved.sets = 0;
                 self.timer.today = 0;
+                self.timer.sets = 0;
                 self.saved.record_today();
                 let _ = store::save(&self.saved);
                 changed = true;
@@ -597,7 +697,7 @@ struct Skin {
     header: Color,
     /// The phase line, the outlined capsules' edges and lettering.
     phase: Color,
-    /// The countdown, the version line, today's tally and the dots.
+    /// The countdown, the version line and the dots.
     ink: Color,
     /// The twelve marks and the hub.
     mark: Color,
@@ -627,8 +727,23 @@ const DAY: Skin = Skin {
     pill_ink: rgb(0xFEF4DB),
     icon: rgb(0xFAB0A7),
 };
-/// The capsules' rims: the red, a third of the way up.
-const RIM: Color = rgba(0xC53F31, 0x4D);
+/// The capsules' rims and outlined lettering: the red at two strengths — the
+/// ring a 2 px line at 30%, the words inside at 50%.
+const RIM: Color = rgba(0xC53F31, 0x80);
+
+/// The two lines under the fruit and over the icon: tomato red at half.
+const HINT_INK: Color = rgba(0xC53F31, 0x80);
+const CAPSULE_INK: Color = rgba(0xC53F31, 0x80);
+
+/// The ring's red at 30% over the page it sits on, mixed out to a solid colour:
+/// a translucent stadium lays its ends over its sides, and the line doubled up
+/// where the two met.
+fn capsule_ring(page: Color) -> Color {
+    let mix = |ink: u8, paper: u8| {
+        (0.3 * ink as f32 + 0.7 * paper as f32).round().clamp(0.0, 255.0) as u8
+    };
+    Color { r: mix(0xC5, page.r), g: mix(0x3F, page.g), b: mix(0x31, page.b), a: 255 }
+}
 
 /// The night: a black page around a darker fruit, the same red lettering.
 const NIGHT: Skin = Skin {
@@ -662,24 +777,55 @@ static SWITCH_DAY: ImageSource =
     ImageSource::bytes("switch-day", include_bytes!("../assets/switch_moon.png"));
 static SWITCH_NIGHT: ImageSource =
     ImageSource::bytes("switch-night", include_bytes!("../assets/switch_sun.png"));
+/// The phase's icons, cut as the drawings cut them.
+static ICON_FOCUS: ImageSource =
+    ImageSource::bytes("icon-focus", include_bytes!("../assets/icon_focus.png"));
+static ICON_BREAK: ImageSource =
+    ImageSource::bytes("icon-break", include_bytes!("../assets/icon_break.png"));
+/// The statistics' tomatoes: one per finished set.
+static TOMATO_RED: ImageSource =
+    ImageSource::bytes("tomato-red", include_bytes!("../assets/tomato_red.png"));
+/// The countdown's own glyphs, one image per character: 30 wide and 65 tall in
+/// the drawing, advancing 33 (17 for the colon), one drawing each.
+static DIGITS: [ImageSource; 10] = [
+    ImageSource::bytes("digit-0", include_bytes!("../assets/digits/0.png")),
+    ImageSource::bytes("digit-1", include_bytes!("../assets/digits/1.png")),
+    ImageSource::bytes("digit-2", include_bytes!("../assets/digits/2.png")),
+    ImageSource::bytes("digit-3", include_bytes!("../assets/digits/3.png")),
+    ImageSource::bytes("digit-4", include_bytes!("../assets/digits/4.png")),
+    ImageSource::bytes("digit-5", include_bytes!("../assets/digits/5.png")),
+    ImageSource::bytes("digit-6", include_bytes!("../assets/digits/6.png")),
+    ImageSource::bytes("digit-7", include_bytes!("../assets/digits/7.png")),
+    ImageSource::bytes("digit-8", include_bytes!("../assets/digits/8.png")),
+    ImageSource::bytes("digit-9", include_bytes!("../assets/digits/9.png")),
+];
+static COLON: ImageSource =
+    ImageSource::bytes("digit-colon", include_bytes!("../assets/digits/colon.png"));
+
+/// The trophy over the week's card, cut from the drawing.
+static TROPHY: ImageSource = ImageSource::bytes("trophy", include_bytes!("../assets/trophy.png"));
 
 /// What the timer face shows, gathered once a frame.
 struct Face {
     /// The page's own header, drawn over the art as the art covers it.
     title: String,
     status: Status,
-    line: String,
-    /// True when the line is the notice for a phase that just ended, which is
-    /// longer than the phase's own word and takes the wider slot above.
-    notice: bool,
+    /// The phase's own word, under its icon.
+    phase: String,
+    /// The line over the icon: the set's place in a break.
+    hint: Option<String>,
+    /// The notice for a phase that just ended, which takes the same line.
+    notice: Option<String>,
     clock: String,
-    tally: String,
     /// Seconds left in the phase; the minute hand sits at their minute mark.
     seconds: u32,
     cycle: u8,
     rounds: u8,
-    /// The capsules' lettering, painted into the art: the action, then the
-    /// four that open and steer the day.
+    /// The icon over the phase: the face of a clock for a focus, a mug for a
+    /// break, cut as the drawings cut them.
+    icon: &'static ImageSource,
+    /// The capsules' lettering, painted into the art: the two that steer the
+    /// day, the action, then the two that open the other screens.
     labels: [String; 5],
     skin: Skin,
     night: bool,
@@ -707,38 +853,43 @@ const HUB_SHADOW: Color = rgba(0x7A1F16, 0x0D);
 const TITLE_X: f32 = 62.0;
 const TITLE_CY: f32 = 48.5;
 const TITLE_SIZE: f32 = 35.0;
+/// The phase's icon, its word under it and the line over it.
+const ICON_X: f32 = 61.0;
+const ICON_Y: f32 = 204.0;
+const ICON_SIZE: f32 = 65.0;
 const PHASE_X: f32 = 61.0;
-const PHASE_CY: f32 = 171.5;
+const PHASE_CY: f32 = 292.0;
 const PHASE_SIZE: f32 = 35.0;
-/// The leaves' left edge at the phase line's height: the line stops before it.
-const PHASE_ROOM: f32 = 445.0;
-/// The notice is longer than the phase's own word, so it takes the line above,
-/// where the fruit has not yet run out to the left of it.
-const NOTICE_CY: f32 = 127.0;
-const NOTICE_ROOM: f32 = 340.0;
-/// The countdown's ink box, which its own typeface is placed on: left of the
-/// fruit, its middle a little above the hub.
-const CLOCK_X: f32 = 64.0;
-const CLOCK_TOP: f32 = 351.0;
-const CLOCK_SIZE: f32 = 76.0;
-/// The mocks set the countdown a little tighter than the face's own spacing.
-const CLOCK_SPACING: f32 = -0.005;
-/// The build's mark, small above the tally.
+const HINT_X: f32 = 61.0;
+const HINT_CY: f32 = 165.0;
+const HINT_SIZE: f32 = 35.0;
+/// The fruit's own left edge at the hint line's height: the line stops before
+/// it, so a long line shrinks rather than run onto the red.
+const HINT_ROOM: f32 = 312.0;
+/// A notice is longer than a hint, so it may run a little further right.
+/// The countdown's ink box, which its own glyphs are placed on: left of the
+/// fruit, its middle a little above the hub. Every glyph is 65 tall, each digit
+/// 30 wide and the colon 14, 3 clear between one and the next — so a digit steps
+/// 33 and the colon's slot 17.
+const CLOCK_X: f32 = 63.0;
+const CLOCK_TOP: f32 = 341.0;
+const DIGIT_W: f32 = 30.0;
+const DIGIT_H: f32 = 65.0;
+const COLON_W: f32 = 14.0;
+const DIGIT_ADVANCE: f32 = DIGIT_W + 3.0;
+const COLON_ADVANCE: f32 = COLON_W + 3.0;
+/// The build's mark, small and centred under the fruit.
 const MARK: &str = concat!("V ", env!("CARGO_PKG_VERSION"), " @FBOO");
-/// The build's mark, small under the tally.
-const MARK_X: f32 = 63.0;
-const MARK_TOP: f32 = 588.0;
+const MARK_CX: f32 = 511.5;
+const MARK_TOP: f32 = 651.0;
 const MARK_SIZE: f32 = 18.3;
 const MARK_SPACING: f32 = 0.16;
-const DOTS_X: f32 = 71.0;
-const DOTS_Y: f32 = 666.5;
+const DOTS_X: f32 = 70.5;
+const DOTS_Y: f32 = 656.5;
 const DOT_GAP: f32 = 30.0;
 const DOT_R: f32 = 5.0;
-const TALLY_X: f32 = 61.0;
-const TALLY_CY: f32 = 633.0;
-const TALLY_SIZE: f32 = 35.0;
-/// The settings and stats pages set nothing smaller than the tally above, and
-/// their page title a size over it, both at the mocks' 1024.
+/// The settings and stats pages set nothing smaller than the home page's own
+/// digits, and their page title a size over them, both at the mocks' 1024.
 const PAGE_TEXT: f32 = 35.0;
 const PAGE_TITLE: f32 = 44.0;
 /// The hour in the top right corner, right-aligned where the mocks end it.
@@ -748,19 +899,80 @@ const HOUR_SIZE: f32 = 28.5;
 /// The mocks set the hour a touch wider than the face's own spacing.
 const HOUR_SPACING: f32 = 0.085;
 
-/// The capsules on the right, from the mocks: 100 × 60 with 34 between.
-const BUTTON_X: f32 = 864.0;
-const BUTTON_TOP: f32 = 154.0;
-const BUTTON_W: f32 = 100.0;
-const BUTTON_H: f32 = 60.0;
-const BUTTON_GAP: f32 = 34.25;
-const BUTTON_TEXT: f32 = 50.0;
+/// The capsules on the right, from the mocks: 100 × 60 with 24 between, and the
+/// action itself 140 × 100, its middle on their middle.
+const CAPSULE_X: f32 = 865.0;
+const CAPSULE_TOP: f32 = 154.0;
+const CAPSULE_W: f32 = 100.0;
+const CAPSULE_H: f32 = 60.0;
+const CAPSULE_GAP: f32 = 24.0;
+const ACTION_X: f32 = 845.0;
+const ACTION_W: f32 = 140.0;
+const ACTION_H: f32 = 100.0;
+const BUTTON_TEXT: f32 = 46.0;
+/// The right margin the column sits against: 1024 less the widest capsule.
+const COLUMN_MARGIN: f32 = 1024.0 - (ACTION_X + ACTION_W);
+
+/// Paints the countdown character by character from the drawing's own glyphs:
+/// digits 30 × 65, the colon 14 × 65, three clear pixels between.
+fn draw_clock(p: &mut Painter, text: &str, x: f32, y: f32, s: f32) {
+    let h = DIGIT_H * s;
+    let mut cursor = x;
+    for ch in text.chars() {
+        let (art, w, advance) = match ch {
+            '0'..='9' => (&DIGITS[ch as usize - '0' as usize], DIGIT_W * s, DIGIT_ADVANCE * s),
+            ':' => (&COLON, COLON_W * s, COLON_ADVANCE * s),
+            _ => continue,
+        };
+        let key = Key::new(art, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+        if let Some(tex) = p.images.get(&key) {
+            p.texture(tex, cursor, y, w, h, rgb(0xffffff));
+        }
+        cursor += advance;
+    }
+}
 
 /// The day and night switch under the capsules.
+const SWITCH_GAP: f32 = 37.0;
 const SWITCH_X: f32 = 883.0;
 const SWITCH_Y: f32 = 627.0;
 const SWITCH_W: f32 = 82.0;
 const SWITCH_H: f32 = 36.0;
+
+// The statistics page, as the drawing lays it out: a card over the week and a
+// column of tomatoes per day under it.
+
+/// The card: its rim, and the trophy astride its top edge.
+const WEEK_CARD_X: f32 = 100.0;
+const WEEK_CARD_Y: f32 = 137.0;
+const WEEK_CARD_W: f32 = 819.0;
+const WEEK_CARD_H: f32 = 169.0;
+const WEEK_CARD_R: f32 = 10.0;
+const WEEK_TROPHY_X: f32 = 486.0;
+const WEEK_TROPHY_TOP: f32 = 112.0;
+const WEEK_TROPHY_SIZE: f32 = 48.0;
+/// How far the gap in the card's top edge reaches past the trophy, each side.
+const WEEK_TROPHY_GAP: f32 = 26.0;
+const WEEK_TITLE_CY: f32 = 194.0;
+const WEEK_LINE_CY: f32 = 248.5;
+/// The card's rim and the week's floor, a white that reads on the dark page.
+const WEEK_RIM: Color = rgba(0xFFFFFF, 0x14);
+
+/// The columns of tomatoes: their first centre, their step, the floor they stand
+/// on and the highest a stack may reach, one tomato per session.
+const WEEK_COL_X: f32 = 116.0;
+const WEEK_COL_STEP: f32 = 131.33;
+const WEEK_FLOOR: f32 = 589.0;
+const WEEK_CEIL: f32 = 373.0;
+const TOMATO: f32 = 34.0;
+const TOMATO_STEP: f32 = 26.0;
+const WEEK_NUM_SIZE: f32 = 38.0;
+/// How far the count stands over the stack's top, and its own half height.
+const WEEK_NUM_GAP: f32 = 11.0;
+const WEEK_AXIS_Y: f32 = 591.0;
+const WEEK_AXIS_H: f32 = 12.0;
+const WEEK_LABEL_CY: f32 = 635.5;
+const WEEK_LABEL_SIZE: f32 = 40.0;
 
 /// Paints the skin's art, the dial on it, and the labels: twelve marks, an hour
 /// hand fixed at twelve and the minute hand at the minutes left, the wash
@@ -821,48 +1033,73 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     }
     p.circle(cx, cy, HUB_R * s, skin.mark);
 
-    // The labels on the page, left of the fruit.
+    // The page's words on the left: the title, the phase's icon and word, the
+    // set's place over them, and the countdown under them.
     let (title_x, title_y) = at(TITLE_X, TITLE_CY);
     p.text_mid(&face.title, title_x, title_y, TITLE_SIZE * s, Weight::Regular, skin.header);
 
-    // The phase line shrinks rather than run under the leaves.
-    let (line_cy, line_room) =
-        if face.notice { (NOTICE_CY, NOTICE_ROOM) } else { (PHASE_CY, PHASE_ROOM) };
-    let (phase_x, phase_y) = at(PHASE_X, line_cy);
-    let room = (at(line_room, 0.0).0 - phase_x - 3.0 * s).max(80.0 * s);
-    let want = PHASE_SIZE * s;
-    let measured = p.measure(&face.line, want, Weight::Regular);
-    let phase_size = if measured > room { want * room / measured } else { want };
-    p.text_mid(&face.line, phase_x, phase_y, phase_size, Weight::Regular, skin.phase);
+    let (icon_x, icon_y) = at(ICON_X, ICON_Y);
+    let icon = ICON_SIZE * s;
+    let key = Key::new(face.icon, icon, icon, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    if let Some(tex) = p.images.get(&key) {
+        p.texture(tex, icon_x, icon_y, icon, icon, rgb(0xffffff));
+    }
 
+    let (phase_x, phase_y) = at(PHASE_X, PHASE_CY);
+    p.text_mid(&face.phase, phase_x, phase_y, PHASE_SIZE * s, Weight::Regular, skin.phase);
+
+    // The line over the icon: the set's place in a break, or the notice for a
+    // phase that just ended. It shrinks rather than run under the leaves.
+    if let Some(line) = face.notice.as_ref().or(face.hint.as_ref()) {
+        let (line_x, line_y) = at(HINT_X, HINT_CY);
+        let room = (at(HINT_ROOM, 0.0).0 - line_x - 3.0 * s).max(80.0 * s);
+        let want = HINT_SIZE * s;
+        let measured = p.measure(line, want, Weight::Regular);
+        let size = if measured > room { want * room / measured } else { want };
+        p.text_mid(line, line_x, line_y, size, Weight::Regular, HINT_INK);
+    }
+
+    // The countdown, in the drawings' own digit glyphs.
     let (clock_x, clock_y) = at(CLOCK_X, CLOCK_TOP);
-    glyphs::draw(p, &face.clock, clock_x, clock_y, CLOCK_SIZE * s, CLOCK_SPACING, skin.ink);
+    draw_clock(p, &face.clock, clock_x, clock_y, s);
 
-    // The build's mark, the tally and the set's dots, in that order.
-    let (mark_x, mark_y) = at(MARK_X, MARK_TOP);
+    // The build's mark under the fruit, centred, then the tally and the set's
+    // dots under the countdown.
+    let (mark_cx, mark_y) = at(MARK_CX, MARK_TOP);
+    let mark_x = mark_cx - glyphs::width(p, MARK, MARK_SIZE * s, MARK_SPACING) / 2.0;
     // Drawn twice, a hair apart: the mocks set the mark a weight heavier than
     // the countdown's own face.
     glyphs::draw(p, MARK, mark_x, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
     glyphs::draw(p, MARK, mark_x + 0.45 * s, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
-    let (tally_x, tally_y) = at(TALLY_X, TALLY_CY);
-    p.text_mid(&face.tally, tally_x, tally_y, TALLY_SIZE * s, Weight::Regular, skin.ink);
     for index in 0..face.rounds {
         let (dx, dy) = at(DOTS_X + index as f32 * DOT_GAP, DOTS_Y);
         let filled = index < face.cycle;
         p.circle(dx, dy, DOT_R * s, rgba_ink(skin.ink, if filled { 0xFF } else { 0x4D }));
     }
 
-    // The capsules: the first filled and lettered in the page's colour, the rest
-    // outlined and lettered in the faded one.
-    let (pill_x, pill_y) = at(BUTTON_X, BUTTON_TOP);
-    p.rect(pill_x, pill_y, BUTTON_W * s, BUTTON_H * s, BUTTON_H * s / 2.0, skin.pill);
+    // The four outlined capsules: rims and lettering in the rim's faded red. The
+    // action is the framework's own filled button, so its ring stays a ring.
     for (index, label) in face.labels.iter().enumerate() {
-        let (bx, by) = at(
-            BUTTON_X + BUTTON_W / 2.0,
-            BUTTON_TOP + index as f32 * (BUTTON_H + BUTTON_GAP) + BUTTON_H / 2.0,
-        );
-        let ink = if index == 0 { skin.pill_ink } else { skin.phase };
-        p.text_center(label, bx, by, BUTTON_TEXT * s, Weight::Regular, ink);
+        let action = index == 2;
+        let (x, cw, ch) =
+            if action { (ACTION_X, ACTION_W, ACTION_H) } else { (CAPSULE_X, CAPSULE_W, CAPSULE_H) };
+        let (bx, by) = at(x, capsule_top(index));
+        let (bw, bh) = (cw * s, ch * s);
+        if action {
+            // The filled capsule: the page's cream, lettered in the page's own
+            // colour. The framework's focus ring still rings it.
+            stadium(p, bx, by, bw, bh, skin.pill);
+            let ink = skin.pill_ink;
+            let size = label_fit(p, label, bw, s);
+            p.text_center(label, bx + bw / 2.0, by + bh / 2.0, size, Weight::Regular, ink);
+            continue;
+        }
+        // The rim: the drawing's 2 px line, the page's own colour inside it.
+        let line = CAPSULE_LINE * s;
+        stadium(p, bx, by, bw, bh, capsule_ring(skin.page));
+        stadium(p, bx + line, by + line, bw - 2.0 * line, bh - 2.0 * line, skin.page);
+        let size = label_fit(p, label, bw, s);
+        p.text_center(label, bx + bw / 2.0, by + bh / 2.0, size, Weight::Regular, CAPSULE_INK);
     }
 
     draw_switch(p, face.night, s, at);
@@ -902,6 +1139,197 @@ fn draw_switch(p: &mut Painter, night: bool, s: f32, at: impl Fn(f32, f32) -> (f
     }
 }
 
+/// The capsules' lettering at the mocks' size, shrunk to stay inside a narrow
+/// capsule when a word is longer than the mocks' two characters.
+/// The outlined capsules' line: two pixels at the mocks' 1024.
+const CAPSULE_LINE: f32 = 2.0;
+
+/// A capsule: straight sides between two true semicircles. A rounded rect leans
+/// on coarse corner tessellation and reads as a lozenge at this radius.
+fn stadium(p: &Painter, x: f32, y: f32, w: f32, h: f32, c: Color) {
+    let r = h / 2.0;
+    p.rect(x + r, y, (w - 2.0 * r).max(0.0), h, 0.0, c);
+    p.circle(x + r, y + r, r, c);
+    p.circle(x + w - r, y + r, r, c);
+}
+
+fn label_fit(p: &mut Painter, label: &str, capsule_w: f32, s: f32) -> f32 {
+    let want = BUTTON_TEXT * s;
+    let room = capsule_w - 22.0 * s;
+    let measured = p.measure(label, want, Weight::Regular);
+    if measured > room && measured > 0.0 {
+        want * room / measured
+    } else {
+        want
+    }
+}
+
+/// The top of the `index`th capsule: the action is the third, and taller.
+fn capsule_top(index: usize) -> f32 {
+    CAPSULE_TOP
+        + index as f32 * (CAPSULE_H + CAPSULE_GAP)
+        + if index > 2 { ACTION_H - CAPSULE_H } else { 0.0 }
+}
+
+/// The statistics page: the card over the week, the day's sets as a column of
+/// tomatoes, and the weekdays under them, at the drawing's place and size.
+/// Which way a click on a settings row steps it: the left arrow down, the right
+/// arrow up, and anywhere else up, as a click has always worked.
+fn arrow_step(x: f32, arrows: (f32, f32)) -> i8 {
+    let left = arrows.0;
+    if x >= left - 14.0 && x <= left + 14.0 {
+        -1
+    } else {
+        1
+    }
+}
+
+/// The pointer in the layout's own units, the way a click reports itself.
+fn mouse_x() -> f32 {
+    let scale = unsafe { raylib_sys::GetScreenWidth() } as f32 / viewport().0;
+    (unsafe { raylib_sys::GetMouseX() }) as f32 / scale
+}
+
+/// Whether the right button went down this frame.
+fn right_clicked() -> bool {
+    unsafe {
+        raylib_sys::IsMouseButtonPressed(
+            raylib_sys::MouseButton::MOUSE_BUTTON_RIGHT as i32,
+        )
+    }
+}
+
+/// A settings row drawn the way the frame draws a choice row, but with its two
+/// arrows always on screen: the value sits between them, and a pointer can step
+/// it either way. It records where the arrows landed for the click.
+fn draw_value_row(
+    p: &mut Painter,
+    r: Rect,
+    label: &str,
+    value: &str,
+    slot: &[String],
+    arrows: &Cell<(f32, f32)>,
+    s: &States,
+) {
+    let c = p.colors();
+    let d = p.theme.density;
+    let radius = p.theme.shape.medium;
+    let block = r.grow(-7.0);
+    if s.focused {
+        p.rect(block.x, block.y, block.w, block.h, radius, c.surface_variant);
+        p.focus_ring(block.x, block.y, block.w, block.h, radius, s.pop);
+    } else if s.hovered || s.pressed {
+        let a = if s.pressed { 1.0 } else { 0.7 };
+        p.rect(block.x, block.y, block.w, block.h, radius, alpha(c.surface_variant, a));
+    } else {
+        p.rect(r.x + d.padding, r.bottom() - 1.0, r.w - d.padding * 2.0, 1.0, 0.0, alpha(c.outline, 0.6));
+    }
+    let body = p.theme.text(Type::Body);
+    let cy = r.cy();
+    let right = r.right() - d.padding;
+    let value_right = right - 22.0;
+    let fixed = slot
+        .iter()
+        .map(|v| p.measure(v, body.size, Weight::Bold))
+        .fold(0.0, f32::max);
+    let left_arrow = value_right - fixed - 20.0;
+    let right_arrow = right - 8.0;
+    let shown = p.fit(label, (left_arrow - 26.0 - r.x - d.padding).max(40.0), body.size, body.weight);
+    let dim = if s.disabled { 0.5 } else { 1.0 };
+    p.text_mid(&shown, r.x + d.padding, cy, body.size, body.weight, alpha(c.on_surface, dim));
+    p.text_right(value, value_right, cy, body.size, Weight::Bold, alpha(c.primary, dim));
+    let seen = if s.focused || s.hovered { 1.0 } else { 0.75 };
+    icons::chevron(p, left_arrow, cy, 18.0, false, alpha(c.on_surface_variant, seen));
+    icons::chevron(p, right_arrow, cy, 18.0, true, alpha(c.on_surface_variant, seen));
+    arrows.set((left_arrow, right_arrow));
+}
+
+fn draw_week(p: &mut Painter, title: &str, line: &str, bars: &[(String, u32)]) {
+    let (width, _) = viewport();
+    let k = width / 1024.0;
+    let c = p.colors();
+    let at = |x: f32, y: f32| (x * k, y * k);
+
+    // The card, with the trophy standing astride its top edge.
+    let (card_x, card_y) = at(WEEK_CARD_X, WEEK_CARD_Y);
+    let (card_w, card_h) = (WEEK_CARD_W * k, WEEK_CARD_H * k);
+    let radius = WEEK_CARD_R * k;
+    p.rect(card_x, card_y, card_w, card_h, radius, WEEK_RIM);
+    p.rect(card_x + k, card_y + k, card_w - 2.0 * k, card_h - 2.0 * k, (radius - k).max(0.0), c.background_top);
+    // The trophy stands astride the top edge, and the edge is cut away behind
+    // it: a stretch of the card's own fill, as wide as the drawing's gap.
+    let (gap_x, gap_y) = at(WEEK_TROPHY_X - WEEK_TROPHY_GAP, WEEK_CARD_Y);
+    p.rect(gap_x, gap_y, (WEEK_TROPHY_SIZE + 2.0 * WEEK_TROPHY_GAP) * k, k, 0.0, c.background_top);
+    let (trophy_x, trophy_y) = at(WEEK_TROPHY_X, WEEK_TROPHY_TOP);
+    let trophy = WEEK_TROPHY_SIZE * k;
+    let key = Key::new(&TROPHY, trophy, trophy, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    if let Some(tex) = p.images.get(&key) {
+        p.texture(tex, trophy_x, trophy_y, trophy, trophy, rgb(0xffffff));
+    }
+
+    let card_cx = card_x + card_w / 2.0;
+    p.text_center(title, card_cx, WEEK_TITLE_CY * k, PAGE_TITLE * k, Weight::Bold, c.on_surface);
+    p.text_center(
+        line,
+        card_cx,
+        WEEK_LINE_CY * k,
+        PAGE_TEXT * k,
+        Weight::Regular,
+        c.on_surface_variant,
+    );
+
+    // The week's floor the columns stand on.
+    let (axis_x, axis_y) = at(WEEK_CARD_X, WEEK_AXIS_Y);
+    p.rect(axis_x, axis_y, card_w, WEEK_AXIS_H * k, WEEK_AXIS_H * k / 2.0, WEEK_RIM);
+
+    let floor = WEEK_FLOOR * k;
+    let tomato = TOMATO * k;
+    let last = bars.len().saturating_sub(1);
+    for (index, (label, count)) in bars.iter().enumerate() {
+        let (cx, _) = at(WEEK_COL_X + index as f32 * WEEK_COL_STEP, 0.0);
+        // A day's column is the sets it finished, one tomato each; a day with
+        // none leaves the floor empty.
+        let total = *count as f32;
+        if total > 0.0 {
+            // Tall stacks overlap a little less, so the week never climbs into
+            // the counts over it.
+            let span = floor - WEEK_CEIL * k - tomato;
+            let step = if total > 1.0 {
+                (TOMATO_STEP * k).min((span / (total - 1.0)).max(2.0 * k))
+            } else {
+                TOMATO_STEP * k
+            };
+            // Laid from the group's top tomato down, each one over the last.
+            for slot in (0..total as u32).rev() {
+                let y = floor - tomato - slot as f32 * step;
+                let key = Key::new(&TOMATO_RED, tomato, tomato, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+                if let Some(tex) = p.images.get(&key) {
+                    p.texture(tex, cx - tomato / 2.0, y, tomato, tomato, rgb(0xffffff));
+                }
+            }
+            // The count stands over the stack's top.
+            let top = floor - tomato - (total - 1.0) * step;
+            p.text_center(
+                &count.to_string(),
+                cx,
+                top - (WEEK_NUM_GAP + WEEK_NUM_SIZE * 0.35) * k,
+                WEEK_NUM_SIZE * k,
+                Weight::Bold,
+                c.on_surface,
+            );
+        }
+        p.text_center(
+            label,
+            cx,
+            WEEK_LABEL_CY * k,
+            WEEK_LABEL_SIZE * k,
+            Weight::Regular,
+            if index == last { c.primary } else { c.on_surface_variant },
+        );
+    }
+}
+
+
 /// The same colour at the given alpha.
 fn rgba_ink(c: Color, a: u8) -> Color {
     rgba(((c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32) as u32, a)
@@ -917,5 +1345,22 @@ fn parse_phase(name: &str) -> Option<Phase> {
         "short" => Some(Phase::ShortBreak),
         "long" => Some(Phase::LongBreak),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_steps_up_either_arrow_by_the_side_it_is_on() {
+        let arrows = (700.0, 950.0);
+        assert_eq!(arrow_step(700.0, arrows), -1, "on the left arrow");
+        assert_eq!(arrow_step(686.0, arrows), -1, "the left arrow's edge");
+        assert_eq!(arrow_step(714.0, arrows), -1, "still the left arrow");
+        assert_eq!(arrow_step(950.0, arrows), 1, "on the right arrow");
+        assert_eq!(arrow_step(800.0, arrows), 1, "the value between them");
+        assert_eq!(arrow_step(600.0, arrows), 1, "the label's end");
+        assert_eq!(arrow_step(1000.0, arrows), 1, "past the right arrow");
     }
 }
