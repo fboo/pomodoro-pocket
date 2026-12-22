@@ -323,29 +323,22 @@ impl Lang {
 
     pub fn leave_title(self) -> &'static str {
         match self {
-            Lang::En => "Leave the timer?",
-            Lang::Zh => "退出计时？",
-        }
-    }
-
-    pub fn leave_body(self) -> &'static str {
-        match self {
-            Lang::En => "The countdown stops while you are away. Today's count is kept.",
-            Lang::Zh => "退出会暂停当前倒计时，今日完成数会保留。",
+            Lang::En => "Quit?",
+            Lang::Zh => "确认退出？",
         }
     }
 
     pub fn stay(self) -> &'static str {
         match self {
-            Lang::En => "Stay",
-            Lang::Zh => "留下",
+            Lang::En => "Cancel",
+            Lang::Zh => "取消",
         }
     }
 
     pub fn leave(self) -> &'static str {
         match self {
-            Lang::En => "Leave",
-            Lang::Zh => "退出",
+            Lang::En => "Confirm",
+            Lang::Zh => "确认",
         }
     }
 }

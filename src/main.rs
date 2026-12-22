@@ -501,11 +501,14 @@ impl rayui::App for Pocket {
         let mut colors = ColorScheme::dark();
         colors.background_top = skin.page;
         colors.background_bottom = skin.page;
-        colors.surface = if self.night { rgb(0x2A0C08) } else { rgb(0xC53F32) };
-        colors.surface_variant = skin.page;
+        // The leave dialog is a card on this page's surface: the page keeps its
+        // red only while the card is closed, so the card and its buttons read
+        // like the system's own dialogs.
+        colors.surface = if self.confirm_leave || self.night { rgb(0x2A0C08) } else { rgb(0xC53F32) };
+        colors.surface_variant = if self.confirm_leave { rgb(0x3B1712) } else { skin.page };
         colors.outline = RIM;
         // The hint bar writes in on_surface: red reads on cream and on black.
-        colors.on_surface = skin.ink;
+        colors.on_surface = if self.confirm_leave { rgb(0xFEF4DB) } else { skin.ink };
         colors.on_surface_variant = skin.ink;
         colors.faint = skin.ink;
         colors.primary = skin.pill;
@@ -516,6 +519,12 @@ impl rayui::App for Pocket {
         // The capsules' lettering, as the mocks set it.
         theme.typography.label =
             TextStyle::new(BUTTON_TEXT * viewport().0 / 1024.0, Weight::Regular);
+        // The leave dialog keeps its question in the card's content, centered
+        // and at the buttons' size, so the title line it leaves empty shrinks
+        // away rather than holding a band of blank card above the question.
+        if self.confirm_leave {
+            theme.typography.title = TextStyle::new(1.0, Weight::Regular);
+        }
         theme
     }
 
@@ -564,7 +573,6 @@ impl rayui::App for Pocket {
             lang.finished_toast(Phase::Focus).into(),
             lang.finished_toast(Phase::ShortBreak).into(),
             lang.leave_title().into(),
-            lang.leave_body().into(),
             lang.stay().into(),
             lang.leave().into(),
 
@@ -622,9 +630,19 @@ impl rayui::App for Pocket {
         }
         if self.confirm_leave && self.screen == Screen::Timer {
             page.overlay(Some(
-                dialog(lang.leave_title(), lang.leave_body())
+                // The question sits in the card's middle at the buttons' own
+                // size. The first action takes the focus and the primary style,
+                // and the row shows it last: confirm on the right, cancel on
+                // the left, both in the dialog's own styles.
+                dialog("", "")
+                    .content(
+                        text(lang.leave_title())
+                            .style(Type::Label)
+                            .text_align(Align::Center)
+                            .fill_width(),
+                    )
+                    .action(lang.leave(), Msg::Leave)
                     .action(lang.stay(), Msg::Stay)
-                    .danger(lang.leave(), Msg::Leave)
                     .on_back(Msg::Stay)
                     .into(),
             ))

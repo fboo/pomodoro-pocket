@@ -85,9 +85,10 @@ button[data-button].pressed, button[data-button]:active { transform: translateY(
 .show-keys [data-button] { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 1px; }
 .show-keys [data-button] kbd { display: block; }
 
-/* Inside the gizlet.io player: only the screen, filling the frame; the player's case has the buttons. */
+/* Inside the gizlet.io player: only the screen, filling the frame; the player's case has the buttons.
+   The display keeps the handheld's 4:3, so the app lays out at 640x480 whatever shape the frame has. */
 .hosted body { padding: 0; background: #000; }
 .hosted .handheld { width: 100vw; height: 100vh; transform: none; display: block; padding: 0; border-radius: 0; background: #000; box-shadow: none; }
-.hosted .bezel { height: 100%; padding: 0; border: 0; border-radius: 0; background: #000; box-shadow: none; }
-.hosted .screen { height: 100%; aspect-ratio: auto; border-radius: 0; }
+.hosted .bezel { height: 100%; padding: 0; border: 0; border-radius: 0; background: #000; box-shadow: none; display: grid; place-items: center; }
+.hosted .screen { width: min(100vw, 133.3333vh); height: auto; aspect-ratio: 4/3; border-radius: 0; }
 .hosted .grip, .hosted #key-labels { display: none; }
