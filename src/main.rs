@@ -225,74 +225,70 @@ impl Pocket {
             rounds: timer.settings.rounds,
             icon: if timer.phase == Phase::Focus { &ICON_FOCUS } else { &ICON_BREAK },
             skin: skin_of(self.night),
-            night: self.night,
-            labels: [
-                lang.reset().to_string(),
-                lang.skip().to_string(),
-                lang.main_action(timer.running).to_string(),
-                lang.settings().to_string(),
-                lang.stats().to_string(),
-            ],
+            action: lang.main_action(timer.running).to_string(),
         };
         let art = custom(move |p, r, _| draw_face(p, r, &face)).fill();
 
-        // Five capsules on the right, in the mocks' place and size: the two
-        // steering ones, the action itself — wider, taller and filled — then the
-        // two that open the other screens. Every rim and lettering is painted
-        // into the art, so all five are lettered at the mocks' size and colour.
+        // Five capsules on the right, at the mocks' place and size: the two that
+        // steer the day, the action itself — wider, taller and filled — then the
+        // two that open the other screens. The four beside the action carry the
+        // drawings' own cut of themselves — rim and icon in one file — and spell
+        // their name to the left of it while the focus is on them; the action is
+        // the mocks' filled capsule, lettered into the art.
         let label = TextStyle::new(BUTTON_TEXT * u, Weight::Regular);
-        let capsule = |text: &'static str, w: f32, h: f32| {
-            button(text)
-                .text_style(label)
-                .width(Size::Fixed(w * u))
-                .height(Size::Fixed(h * u))
-        };
         // The column starts at the mocks' first capsule; the body already sits
         // below the page's top bar and its own padding.
         let top = CAPSULE_TOP * u - self.theme().density.top_bar - 4.0;
-        // The day and night switch, lettered into the art like the capsules.
-        let switch = button("")
-            .button_style(ButtonStyle::Text)
-            .width(Size::Fixed(SWITCH_W * u))
-            .height(Size::Fixed(SWITCH_H * u))
-            .on_press(Msg::Skin);
         // X swaps the light wherever the focus is, so every focusable on the page
         // carries it; Y opens the settings from anywhere.
         let lights = lang.lights();
+        let ink = skin_of(self.night).ink;
+        let capsule = |rest: &'static ImageSource,
+                       lit: &'static ImageSource,
+                       name: &str,
+                       msg: Msg| {
+            let name = name.to_string();
+            custom(move |p, r, s| draw_capsule(p, r, s, rest, lit, &name, ink))
+                .width(Size::Fixed(CAPSULE_W * u))
+                .height(Size::Fixed(CAPSULE_H * u))
+                .on_press(msg)
+                .on_secondary(Msg::Skin, lights)
+        };
+        // The day and night switch under the capsules, the drawings' own moon on
+        // the day page and sun on the night one, turned red by the focus.
+        let (switch_art, switch_lit) =
+            if self.night { (&SWITCH_NIGHT, &SWITCH_NIGHT_LIT) } else { (&SWITCH_DAY, &SWITCH_DAY_LIT) };
+        let switch = custom(move |p, r, s| draw_icon(p, r, s, switch_art, switch_lit))
+            .width(Size::Fixed(SWITCH_W * u))
+            .height(Size::Fixed(SWITCH_H * u))
+            .on_press(Msg::Skin)
+            .on_secondary(Msg::Skin, lights);
         let capsules = column([
-            capsule("", CAPSULE_W, CAPSULE_H)
-                .button_style(ButtonStyle::Text)
-                .on_press(Msg::Reset)
-                .on_secondary(Msg::Skin, lights),
-            capsule("", CAPSULE_W, CAPSULE_H)
-                .button_style(ButtonStyle::Text)
-                .on_press(Msg::Skip)
-                .on_secondary(Msg::Skin, lights),
+            capsule(&RESET_ART, &RESET_LIT, lang.reset(), Msg::Reset),
+            capsule(&SKIP_ART, &SKIP_LIT, lang.skip(), Msg::Skip),
             // The action is the framework's filled capsule: its own rim, ring
             // and lettering, so it can hold the focus and read on both skins.
-            capsule("", ACTION_W, ACTION_H)
+            button("")
+                .text_style(label)
                 .button_style(ButtonStyle::Text)
+                .width(Size::Fixed(ACTION_W * u))
+                .height(Size::Fixed(ACTION_H * u))
                 .autofocus()
                 .on_press(Msg::Toggle)
                 .on_secondary(Msg::Skin, lights),
-            capsule("", CAPSULE_W, CAPSULE_H)
-                .button_style(ButtonStyle::Text)
-                .on_press(Msg::OpenLengths)
-                .on_secondary(Msg::Skin, lights),
-            capsule("", CAPSULE_W, CAPSULE_H)
-                .button_style(ButtonStyle::Text)
-                .on_press(Msg::OpenWeek)
-                .on_secondary(Msg::Skin, lights),
+            capsule(&COG_ART, &COG_LIT, lang.settings(), Msg::OpenLengths),
+            capsule(&STATS_ART, &STATS_LIT, lang.stats(), Msg::OpenWeek),
         ])
         .gap(CAPSULE_GAP * u)
         .width(Size::Fixed(ACTION_W * u))
-        .align(Align::Center)
+        .align(Align::End)
         .justify(Justify::Start);
 
-        // The switch sits under the capsules, flush with their right edge.
-        let switch_row = row([switch.on_secondary(Msg::Skin, lights)])
+        // The switch sits under the capsules, on the middle of their column.
+        let switch_row = row([switch])
             .justify(Justify::End)
-            .width(Size::Fixed(CAPSULE_W * u));
+            .width(Size::Fixed(ACTION_W * u))
+            .padding(Insets { right: SWITCH_INSET * u, ..Insets::ZERO });
 
         let side = column([capsules, switch_row])
             .gap(SWITCH_GAP * u)
@@ -862,17 +858,9 @@ const HINT_INDENT: f32 = 31.0;
 
 /// The two lines under the fruit and over the icon: tomato red at half.
 const HINT_INK: Color = rgba(0xC53F31, 0x80);
-const CAPSULE_INK: Color = rgba(0xC53F31, 0x80);
-
-/// The ring's red at 30% over the page it sits on, mixed out to a solid colour:
-/// a translucent stadium lays its ends over its sides, and the line doubled up
-/// where the two met.
-fn capsule_ring(page: Color) -> Color {
-    let mix = |ink: u8, paper: u8| {
-        (0.3 * ink as f32 + 0.7 * paper as f32).round().clamp(0.0, 255.0) as u8
-    };
-    Color { r: mix(0xC5, page.r), g: mix(0x3F, page.g), b: mix(0x31, page.b), a: 255 }
-}
+/// A dot of the set's tally no session has reached yet: the drawings' grey, at
+/// the half the lit dots are red at.
+const DOT_OFF: Color = rgb(0x777777);
 
 /// The night: a black page around a darker fruit, the same red lettering.
 const NIGHT: Skin = Skin {
@@ -900,12 +888,34 @@ static DAY_ART: ImageSource =
     ImageSource::bytes("tomato-day", include_bytes!("../assets/background_daytime.png"));
 static NIGHT_ART: ImageSource =
     ImageSource::bytes("tomato-night", include_bytes!("../assets/background_night.png"));
-/// The switch as the drawings cut it: the day page shows the moon side, the
-/// night page the sun.
+/// The switch as the drawings cut it: the day page shows the moon, the night
+/// page the sun, and the focus turns either one red.
 static SWITCH_DAY: ImageSource =
     ImageSource::bytes("switch-day", include_bytes!("../assets/switch_moon.png"));
+static SWITCH_DAY_LIT: ImageSource =
+    ImageSource::bytes("switch-day-lit", include_bytes!("../assets/switch_moon_lit.png"));
 static SWITCH_NIGHT: ImageSource =
     ImageSource::bytes("switch-night", include_bytes!("../assets/switch_sun.png"));
+static SWITCH_NIGHT_LIT: ImageSource =
+    ImageSource::bytes("switch-night-lit", include_bytes!("../assets/switch_sun_lit.png"));
+/// The capsules' four icons, each cut twice: the greys of a page at rest and
+/// the red the focus gives them, with the capsule's own rim in the same file.
+static RESET_ART: ImageSource =
+    ImageSource::bytes("capsule-reset", include_bytes!("../assets/icon_reset.png"));
+static RESET_LIT: ImageSource =
+    ImageSource::bytes("capsule-reset-lit", include_bytes!("../assets/icon_reset_lit.png"));
+static SKIP_ART: ImageSource =
+    ImageSource::bytes("capsule-skip", include_bytes!("../assets/icon_skip.png"));
+static SKIP_LIT: ImageSource =
+    ImageSource::bytes("capsule-skip-lit", include_bytes!("../assets/icon_skip_lit.png"));
+static COG_ART: ImageSource =
+    ImageSource::bytes("capsule-cog", include_bytes!("../assets/icon_cog.png"));
+static COG_LIT: ImageSource =
+    ImageSource::bytes("capsule-cog-lit", include_bytes!("../assets/icon_cog_lit.png"));
+static STATS_ART: ImageSource =
+    ImageSource::bytes("capsule-stats", include_bytes!("../assets/icon_stats.png"));
+static STATS_LIT: ImageSource =
+    ImageSource::bytes("capsule-stats-lit", include_bytes!("../assets/icon_stats_lit.png"));
 /// The phase's icons, cut as the drawings cut them.
 static ICON_FOCUS: ImageSource =
     ImageSource::bytes("icon-focus", include_bytes!("../assets/icon_focus.png"));
@@ -955,11 +965,10 @@ struct Face {
     /// The icon over the phase: the face of a clock for a focus, a mug for a
     /// break, cut as the drawings cut them.
     icon: &'static ImageSource,
-    /// The capsules' lettering, painted into the art: the two that steer the
-    /// day, the action, then the two that open the other screens.
-    labels: [String; 5],
+    /// The action's own word, painted into the art; the four capsules beside it
+    /// letter themselves, so only the focus shows their name.
+    action: String,
     skin: Skin,
-    night: bool,
 }
 
 // The mocks' 1024 × 768 measurements, in their own pixels: everything on the
@@ -984,6 +993,9 @@ const HUB_SHADOW: Color = rgba(0x7A1F16, 0x0D);
 const TITLE_X: f32 = 62.0;
 const TITLE_CY: f32 = 48.5;
 const TITLE_SIZE: f32 = 35.0;
+/// The corner title, kept as the word and its place but not drawn: the drawings
+/// of this round leave the top left empty. Turn it back on to show it again.
+const TITLE_SHOWN: bool = false;
 /// The phase's icon, its word under it and the line over it.
 const ICON_X: f32 = 61.0;
 const ICON_Y: f32 = 204.0;
@@ -1009,12 +1021,14 @@ const DIGIT_H: f32 = 65.0;
 const COLON_W: f32 = 14.0;
 const DIGIT_ADVANCE: f32 = DIGIT_W + 3.0;
 const COLON_ADVANCE: f32 = COLON_W + 3.0;
-/// The build's mark, small and centred under the fruit.
+/// The build's mark, small and centred under the fruit, kept as the word and its
+/// place but not drawn, like the corner title. Turn it back on to show it again.
 const MARK: &str = concat!("V ", env!("CARGO_PKG_VERSION"), " @FBOO");
 const MARK_CX: f32 = 511.5;
 const MARK_TOP: f32 = 651.0;
 const MARK_SIZE: f32 = 18.3;
 const MARK_SPACING: f32 = 0.16;
+const MARK_SHOWN: bool = false;
 const DOTS_X: f32 = 70.5;
 const DOTS_Y: f32 = 656.5;
 /// The reward over the dots, in the page's own words at the tally's size: its
@@ -1038,17 +1052,20 @@ const HOUR_SIZE: f32 = 28.5;
 /// The mocks set the hour a touch wider than the face's own spacing.
 const HOUR_SPACING: f32 = 0.085;
 
-/// The capsules on the right, from the mocks: 100 × 60 with 24 between, and the
-/// action itself 140 × 100, its middle on their middle.
-const CAPSULE_X: f32 = 865.0;
-const CAPSULE_TOP: f32 = 154.0;
-const CAPSULE_W: f32 = 100.0;
-const CAPSULE_H: f32 = 60.0;
-const CAPSULE_GAP: f32 = 24.0;
+/// The capsules on the right, from the mocks: 107 × 62 with 23 between, and the
+/// action itself 140 × 100, the four sharing the action's right edge.
+const CAPSULE_W: f32 = 107.0;
+const CAPSULE_TOP: f32 = 153.0;
+const CAPSULE_H: f32 = 62.0;
+const CAPSULE_GAP: f32 = 23.0;
 const ACTION_X: f32 = 845.0;
 const ACTION_W: f32 = 140.0;
 const ACTION_H: f32 = 100.0;
 const BUTTON_TEXT: f32 = 46.0;
+/// The name a focused capsule spells to its left: the hint bar's own size and
+/// colour, its last letter 11 clear of the capsule's rim.
+const CAPSULE_LABEL_SIZE: f32 = 28.0;
+const CAPSULE_LABEL_GAP: f32 = 11.0;
 /// The right margin the column sits against: 1024 less the widest capsule.
 const COLUMN_MARGIN: f32 = 1024.0 - (ACTION_X + ACTION_W);
 
@@ -1071,12 +1088,13 @@ fn draw_clock(p: &mut Painter, text: &str, x: f32, y: f32, s: f32) {
     }
 }
 
-/// The day and night switch under the capsules.
-const SWITCH_GAP: f32 = 37.0;
-const SWITCH_X: f32 = 883.0;
-const SWITCH_Y: f32 = 627.0;
-const SWITCH_W: f32 = 82.0;
-const SWITCH_H: f32 = 36.0;
+/// The day and night switch under the capsules: a 32 px disc on the column's
+/// middle, 32 under the last capsule.
+const SWITCH_GAP: f32 = 30.0;
+const SWITCH_W: f32 = 32.0;
+const SWITCH_H: f32 = 32.0;
+/// How far the disc's right edge stands in from the capsules'.
+const SWITCH_INSET: f32 = 35.0;
 
 // The statistics page, as the drawing lays it out: a card over the week and a
 // column of tomatoes per day under it.
@@ -1183,10 +1201,13 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     }
     p.circle(cx, cy, HUB_R * s, skin.mark);
 
-    // The page's words on the left: the title, the phase's icon and word, the
+    // The page's words on the left: the title — held back for now, the drawings
+    // of this round leaving the corner empty — the phase's icon and word, the
     // set's place over them, and the countdown under them.
-    let (title_x, title_y) = at(TITLE_X, TITLE_CY);
-    p.text_mid(&face.title, title_x, title_y, TITLE_SIZE * s, Weight::Regular, skin.header);
+    if TITLE_SHOWN {
+        let (title_x, title_y) = at(TITLE_X, TITLE_CY);
+        p.text_mid(&face.title, title_x, title_y, TITLE_SIZE * s, Weight::Regular, skin.header);
+    }
 
     let (icon_x, icon_y) = at(ICON_X, ICON_Y);
     let icon = ICON_SIZE * s;
@@ -1213,14 +1234,16 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     let (clock_x, clock_y) = at(CLOCK_X, CLOCK_TOP);
     draw_clock(p, &face.clock, clock_x, clock_y, s);
 
-    // The build's mark under the fruit, centred, then the tally and the set's
-    // dots under the countdown.
-    let (mark_cx, mark_y) = at(MARK_CX, MARK_TOP);
-    let mark_x = mark_cx - glyphs::width(p, MARK, MARK_SIZE * s, MARK_SPACING) / 2.0;
-    // Drawn twice, a hair apart: the mocks set the mark a weight heavier than
-    // the countdown's own face.
-    glyphs::draw(p, MARK, mark_x, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
-    glyphs::draw(p, MARK, mark_x + 0.45 * s, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
+    // The build's mark under the fruit, centred — held back with the title, for
+    // the same reason — then the tally and the set's dots under the countdown.
+    if MARK_SHOWN {
+        let (mark_cx, mark_y) = at(MARK_CX, MARK_TOP);
+        let mark_x = mark_cx - glyphs::width(p, MARK, MARK_SIZE * s, MARK_SPACING) / 2.0;
+        // Drawn twice, a hair apart: the mocks set the mark a weight heavier than
+        // the countdown's own face.
+        glyphs::draw(p, MARK, mark_x, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
+        glyphs::draw(p, MARK, mark_x + 0.45 * s, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
+    }
     // The set's reward, one line over the dots when it fits and two when it
     // does not, each sized to the cream strip the fruit leaves at its height.
     if let Some(won) = face.won.as_ref() {
@@ -1244,35 +1267,18 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     for index in 0..face.rounds {
         let (dx, dy) = at(DOTS_X + index as f32 * DOT_GAP, DOTS_Y);
         let filled = index < face.cycle;
-        p.circle(dx, dy, DOT_R * s, rgba_ink(skin.ink, if filled { 0xFF } else { 0x4D }));
+        let lit = if filled { skin.ink } else { DOT_OFF };
+        p.circle(dx, dy, DOT_R * s, rgba_ink(lit, if filled { 0xFF } else { 0x4D }));
     }
 
-    // The four outlined capsules: rims and lettering in the rim's faded red. The
-    // action is the framework's own filled button, so its ring stays a ring.
-    for (index, label) in face.labels.iter().enumerate() {
-        let action = index == 2;
-        let (x, cw, ch) =
-            if action { (ACTION_X, ACTION_W, ACTION_H) } else { (CAPSULE_X, CAPSULE_W, CAPSULE_H) };
-        let (bx, by) = at(x, capsule_top(index));
-        let (bw, bh) = (cw * s, ch * s);
-        if action {
-            // The filled capsule: the page's cream, lettered in the page's own
-            // colour. The framework's focus ring still rings it.
-            stadium(p, bx, by, bw, bh, skin.pill);
-            let ink = skin.pill_ink;
-            let size = label_fit(p, label, bw, s);
-            p.text_center(label, bx + bw / 2.0, by + bh / 2.0, size, Weight::Regular, ink);
-            continue;
-        }
-        // The rim: the drawing's 2 px line, the page's own colour inside it.
-        let line = CAPSULE_LINE * s;
-        stadium(p, bx, by, bw, bh, capsule_ring(skin.page));
-        stadium(p, bx + line, by + line, bw - 2.0 * line, bh - 2.0 * line, skin.page);
-        let size = label_fit(p, label, bw, s);
-        p.text_center(label, bx + bw / 2.0, by + bh / 2.0, size, Weight::Regular, CAPSULE_INK);
-    }
-
-    draw_switch(p, face.night, s, at);
+    // The action, the mocks' filled capsule: the page's cream, lettered in the
+    // page's own colour. The framework's focus ring still rings it. The four
+    // capsules beside it draw themselves, so their focus can turn them red.
+    let (bx, by) = at(ACTION_X, capsule_top(2));
+    let (bw, bh) = (ACTION_W * s, ACTION_H * s);
+    stadium(p, bx, by, bw, bh, skin.pill);
+    let size = label_fit(p, &face.action, bw, s);
+    p.text_center(&face.action, bx + bw / 2.0, by + bh / 2.0, size, Weight::Regular, skin.pill_ink);
 
     // The art covers the page's own top bar, so the hour and the battery are put
     // back on it, right-aligned as the mocks have them.
@@ -1296,23 +1302,50 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     }
 }
 
-/// The day and night switch under the capsules: the drawings' own rim, divider,
-/// knob and sun or moon, at their place and size.
-fn draw_switch(p: &mut Painter, night: bool, s: f32, at: impl Fn(f32, f32) -> (f32, f32)) {
-    let art = if night { &SWITCH_NIGHT } else { &SWITCH_DAY };
-    let (x, y) = at(SWITCH_X, SWITCH_Y);
-    let w = SWITCH_W * s;
-    let h = SWITCH_H * s;
-    let key = Key::new(art, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+/// One of the capsules beside the action, drawn by its own element so the focus
+/// can reach it: the drawings' cut of it — rim and icon in one file — grey at
+/// rest and red under the focus, which also spells its name to the left.
+fn draw_capsule(
+    p: &mut Painter,
+    r: Rect,
+    s: &States,
+    rest: &'static ImageSource,
+    lit: &'static ImageSource,
+    name: &str,
+    ink: Color,
+) {
+    let scale = r.h / CAPSULE_H;
+    draw_icon(p, r, s, rest, lit);
+    if s.focused {
+        p.text_right(
+            name,
+            r.x - CAPSULE_LABEL_GAP * scale,
+            r.cy(),
+            CAPSULE_LABEL_SIZE * scale,
+            Weight::Regular,
+            ink,
+        );
+    }
+}
+
+/// The day and night switch: the drawings' own moon on the day page and sun on
+/// the night one, red under the focus.
+fn draw_icon(
+    p: &mut Painter,
+    r: Rect,
+    s: &States,
+    rest: &'static ImageSource,
+    lit: &'static ImageSource,
+) {
+    let face = if s.focused { lit } else { rest };
+    let key = Key::new(face, r.w, r.h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
     if let Some(tex) = p.images.get(&key) {
-        p.texture(tex, x, y, w, h, rgb(0xffffff));
+        p.texture(tex, r.x, r.y, r.w, r.h, rgb(0xffffff));
     }
 }
 
 /// The capsules' lettering at the mocks' size, shrunk to stay inside a narrow
 /// capsule when a word is longer than the mocks' two characters.
-/// The outlined capsules' line: two pixels at the mocks' 1024.
-const CAPSULE_LINE: f32 = 2.0;
 
 /// A capsule: straight sides between two true semicircles. A rounded rect leans
 /// on coarse corner tessellation and reads as a lozenge at this radius.
