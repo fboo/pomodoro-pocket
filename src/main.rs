@@ -497,19 +497,27 @@ impl rayui::App for Pocket {
         let mut colors = ColorScheme::dark();
         colors.background_top = skin.page;
         colors.background_bottom = skin.page;
-        // The leave dialog is a card on this page's surface: the page keeps its
-        // red only while the card is closed, so the card and its buttons read
-        // like the system's own dialogs.
-        colors.surface = if self.confirm_leave || self.night { rgb(0x2A0C08) } else { rgb(0xC53F32) };
-        colors.surface_variant = if self.confirm_leave { rgb(0x3B1712) } else { skin.page };
+        // The leave dialog is a card on this page's surface: while the card is
+        // closed the page keeps a red of its own, so the buttons never read
+        // against it. Open, the card wears the tomato red and the buttons turn
+        // over: the focused one a cream pill with red lettering, the other a
+        // deeper red, both reading on the page's own red.
+        colors.surface = if self.confirm_leave {
+            rgb(0xC53F31)
+        } else if self.night {
+            rgb(0x2A0C08)
+        } else {
+            rgb(0xC53F32)
+        };
+        colors.surface_variant = if self.confirm_leave { rgb(0x962D24) } else { skin.page };
         colors.outline = RIM;
         // The hint bar writes in on_surface: red reads on cream and on black.
         colors.on_surface = if self.confirm_leave { rgb(0xFEF4DB) } else { skin.ink };
         colors.on_surface_variant = skin.ink;
         colors.faint = skin.ink;
-        colors.primary = skin.pill;
+        colors.primary = if self.confirm_leave { LETTERED_PILL } else { skin.pill };
         colors.primary_bright = rgb(0xFFFFFF);
-        colors.on_primary = skin.pill_ink;
+        colors.on_primary = if self.confirm_leave { rgb(0xC53F31) } else { skin.pill_ink };
         colors.success = skin.ink;
         let mut theme = Theme::with_colors(colors);
         // The capsules' lettering, as the mocks set it.
@@ -861,6 +869,9 @@ const HINT_INK: Color = rgba(0xC53F31, 0x80);
 /// A dot of the set's tally no session has reached yet: the drawings' grey, at
 /// the half the lit dots are red at.
 const DOT_OFF: Color = rgb(0x777777);
+/// The leave card's buttons: the focused one filled with the page's cream and
+/// lettered in the card's red, the other one of the card's deeper reds.
+const LETTERED_PILL: Color = rgb(0xFEF4DA);
 
 /// The night: a black page around a darker fruit, the same red lettering.
 const NIGHT: Skin = Skin {
