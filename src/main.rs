@@ -1082,8 +1082,17 @@ const COLUMN_MARGIN: f32 = 1024.0 - (ACTION_X + ACTION_W);
 
 /// Paints the countdown character by character from the drawing's own glyphs:
 /// digits 30 × 65, the colon 14 × 65, three clear pixels between.
+///
+/// At the handheld's size the drawings scale by five eighths, and a glyph of
+/// 18.75 × 40.6 over a fractional start is resampled by the texture sampler and
+/// leaves a pale copy of itself beside it. Each glyph's box and start are put on
+/// the screen's pixel grid instead: the step stays the drawings' own, only the
+/// glyphs sit on whole pixels.
 fn draw_clock(p: &mut Painter, text: &str, x: f32, y: f32, s: f32) {
-    let h = DIGIT_H * s;
+    let unit = if p.scale > 0.0 { 1.0 / p.scale } else { 1.0 };
+    let snap = |v: f32| (v / unit).round() * unit;
+    let top = snap(y);
+    let h = snap(DIGIT_H * s);
     let mut cursor = x;
     for ch in text.chars() {
         let (art, w, advance) = match ch {
@@ -1091,9 +1100,10 @@ fn draw_clock(p: &mut Painter, text: &str, x: f32, y: f32, s: f32) {
             ':' => (&COLON, COLON_W * s, COLON_ADVANCE * s),
             _ => continue,
         };
+        let w = snap(w);
         let key = Key::new(art, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
         if let Some(tex) = p.images.get(&key) {
-            p.texture(tex, cursor, y, w, h, rgb(0xffffff));
+            p.texture(tex, snap(cursor), top, w, h, rgb(0xffffff));
         }
         cursor += advance;
     }
