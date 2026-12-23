@@ -80,21 +80,22 @@ impl Saved {
         }
     }
 
-    /// The last `n` days ending today, oldest first, with the days that have no
-    /// entry counted as zero.
-    pub fn recent(&self, n: usize) -> Vec<Day> {
-        let mut out = Vec::with_capacity(n);
-        for back in (0..n as i64).rev() {
-            let key = add_days(&self.day, -back);
-            let day = self
-                .history
-                .iter()
-                .find(|entry| entry.key == key)
-                .cloned()
-                .unwrap_or(Day { key: key.clone(), ..Day::default() });
-            out.push(day);
-        }
-        out
+    /// The week the save's today falls in, Sunday first, with the days that
+    /// have no entry counted as zero. The days after today sit in it too, empty,
+    /// so the columns of a week hold still as the week goes by.
+    pub fn this_week(&self) -> Vec<Day> {
+        let weekday = weekday(&self.day).unwrap_or(6) as i64;
+        let back_to_sunday = (weekday + 1) % 7;
+        (0..7)
+            .map(|index| {
+                let key = add_days(&self.day, index - back_to_sunday);
+                self.history
+                    .iter()
+                    .find(|entry| entry.key == key)
+                    .cloned()
+                    .unwrap_or(Day { key, ..Day::default() })
+            })
+            .collect()
     }
 }
 
@@ -416,18 +417,23 @@ mod tests {
     }
 
     #[test]
-    fn the_recent_week_fills_the_days_without_an_entry() {
+    fn the_week_runs_from_sunday_to_saturday_around_today() {
         let mut saved = Saved::first("2026-12-18".into());
         saved.history = vec![
+            Day { key: "2026-12-13".into(), focus: 4, sets: 1 },
             Day { key: "2026-12-16".into(), focus: 8, sets: 2 },
-            Day { key: "2026-12-18".into(), focus: 20, sets: 5 },
+            Day { key: "2026-12-19".into(), focus: 4, sets: 1 },
+            Day { key: "2026-12-12".into(), focus: 8, sets: 2 },
         ];
-        let week = saved.recent(7);
+        let week = saved.this_week();
         assert_eq!(week.len(), 7);
-        assert_eq!((week[6].focus, week[6].sets), (20, 5));
-        assert_eq!((week[4].focus, week[4].sets), (8, 2));
-        assert_eq!((week[3].focus, week[3].sets), (0, 0));
-        assert_eq!(week[0].key, "2026-12-12");
+        assert_eq!(week[0].key, "2026-12-13", "the week opens on the Sunday");
+        assert_eq!(week[6].key, "2026-12-19", "and closes on the Saturday");
+        assert_eq!((week[0].focus, week[0].sets), (4, 1));
+        assert_eq!((week[3].focus, week[3].sets), (8, 2), "Wednesday the 16th");
+        assert_eq!((week[4].focus, week[4].sets), (0, 0), "today, not yet counted");
+        assert_eq!((week[6].focus, week[6].sets), (4, 1), "the days after today still sit");
+        assert_eq!(week.iter().map(|day| day.focus).sum::<u32>(), 16);
     }
 
     #[test]

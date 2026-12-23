@@ -12,6 +12,7 @@ mod timer;
 
 use chime::Chime;
 use i18n::Lang;
+use rayui::ffi;
 use rayui::geom::Rect;
 use rayui::icons;
 use std::cell::Cell;
@@ -43,6 +44,8 @@ enum Msg {
     Leave,
     OpenLengths,
     OpenWeek,
+    /// Turn the fruit half a turn, the way the key pressed points.
+    Flip(i8),
     BackToTimer,
     Adjust(Field, i8),
     /// A click on a settings row: the row decides left or right by the mouse.
@@ -87,6 +90,10 @@ struct Pocket {
     /// a return is a page the frame has not seen and the focus starts afresh on
     /// the action instead of the capsule that opened the screen left behind.
     visits: u64,
+    /// The turn of the fruit: how far it has gone and where it is going, in
+    /// radians, half a turn for each press of left or right.
+    flip: f32,
+    flip_to: f32,
 }
 
 impl Pocket {
@@ -137,6 +144,8 @@ impl Pocket {
             chime: Chime::new(),
             last_now: 0.0,
             last_day_check: 0.0,
+            flip: 0.0,
+            flip_to: 0.0,
             status: Status::read(0),
             status_at: 0,
             toast: None,
@@ -175,12 +184,13 @@ impl Pocket {
         let _ = store::save(&self.saved);
     }
 
-    /// The last seven days, oldest first, each with its weekday as 0–6.
-    fn week(&self) -> Vec<(u32, u8)> {
+    /// The week on the statistics page, Sunday first, each day with the sets it
+    /// finished, the sessions it took, and its weekday as 0–6 (Monday as 0).
+    fn week(&self) -> Vec<(u32, u32, u8)> {
         self.saved
-            .recent(7)
+            .this_week()
             .into_iter()
-            .map(|day| (day.sets, store::weekday(&day.key).unwrap_or(0)))
+            .map(|day| (day.sets, day.focus, store::weekday(&day.key).unwrap_or(0)))
             .collect()
     }
 
@@ -226,6 +236,8 @@ impl Pocket {
             icon: if timer.phase == Phase::Focus { &ICON_FOCUS } else { &ICON_BREAK },
             skin: skin_of(self.night),
             action: lang.main_action(timer.running).to_string(),
+            flip: self.flip,
+            turn_dir: (self.flip_to - self.flip).signum(),
         };
         let art = custom(move |p, r, _| draw_face(p, r, &face)).fill();
 
@@ -252,6 +264,7 @@ impl Pocket {
                 .width(Size::Fixed(CAPSULE_W * u))
                 .height(Size::Fixed(CAPSULE_H * u))
                 .on_press(msg)
+                .on_adjust(Msg::Flip)
                 .on_secondary(Msg::Skin, lights)
         };
         // The day and night switch under the capsules, the drawings' own moon on
@@ -262,6 +275,7 @@ impl Pocket {
             .width(Size::Fixed(SWITCH_W * u))
             .height(Size::Fixed(SWITCH_H * u))
             .on_press(Msg::Skin)
+            .on_adjust(Msg::Flip)
             .on_secondary(Msg::Skin, lights);
         let capsules = column([
             capsule(&RESET_ART, &RESET_LIT, lang.reset(), Msg::Reset),
@@ -275,6 +289,7 @@ impl Pocket {
                 .height(Size::Fixed(ACTION_H * u))
                 .autofocus()
                 .on_press(Msg::Toggle)
+                .on_adjust(Msg::Flip)
                 .on_secondary(Msg::Skin, lights),
             capsule(&COG_ART, &COG_LIT, lang.settings(), Msg::OpenLengths),
             capsule(&STATS_ART, &STATS_LIT, lang.stats(), Msg::OpenWeek),
@@ -447,25 +462,33 @@ impl Pocket {
     fn week_page(&self) -> Element<Msg> {
         let lang = self.lang;
         let week = self.week();
-        let total: u32 = week.iter().map(|(count, _)| *count).sum();
-        let best = week.iter().map(|(count, _)| *count).max().unwrap_or(0);
-        // On a tie the later day names the best one, as a reader would.
-        let best_day = week
+        let sets: u32 = week.iter().map(|(sets, _, _)| *sets).sum();
+        let focus: u32 = week.iter().map(|(_, focus, _)| *focus).sum();
+        let best = week.iter().map(|(sets, _, _)| *sets).max().unwrap_or(0);
+        // Every day that ties the week's best is named, in the week's own order,
+        // and the sessions shown are the highest of them. A week without a
+        // finished set names none, since none of its days holds the best.
+        let tied: Vec<&(u32, u32, u8)> =
+            week.iter().filter(|(sets, _, _)| best > 0 && *sets == best).collect();
+        let best_focus = tied.iter().map(|(_, focus, _)| *focus).max().unwrap_or(0);
+        let days: Vec<String> =
+            tied.iter().map(|(_, _, weekday)| lang.weekday(*weekday).to_string()).collect();
+        // A day's column is the sets it finished, one tomato each; the day the
+        // save is on keeps its label in the tomato red as it always has.
+        let today = store::weekday(&self.saved.day);
+        let bars: Vec<(String, u32, bool)> = week
             .iter()
-            .rev()
-            .max_by_key(|(count, _)| *count)
-            .map(|(_, weekday)| *weekday)
-            .unwrap_or(0);
-        // A day's column is the sets it finished, one tomato each.
-        let bars: Vec<(String, u32)> =
-            week.iter().map(|(count, weekday)| (lang.weekday(*weekday).to_string(), *count)).collect();
+            .map(|(sets, _, weekday)| {
+                (lang.weekday(*weekday).to_string(), *sets, Some(*weekday) == today)
+            })
+            .collect();
         let title = lang.week_title().to_string();
-        let line = if total == 0 {
-            lang.nothing_yet().to_string()
+        let lines = if sets == 0 {
+            vec![vec![(lang.nothing_yet().to_string(), false)]]
         } else {
-            lang.week_line(total, best, best_day)
+            vec![lang.week_total(sets, focus), lang.week_best(&days, best, best_focus)]
         };
-        custom(move |p, _r, _| draw_week(p, &title, &line, &bars)).fill().into()
+        custom(move |p, _r, _| draw_week(p, &title, &lines, &bars)).fill().into()
     }
 }
 
@@ -580,7 +603,6 @@ impl rayui::App for Pocket {
             lang.stay().into(),
             lang.leave().into(),
 
-            lang.week_line(0, 0, 0),
             "25 分钟".into(),
             "5 个".into(),
             "00:00".into(),
@@ -599,6 +621,12 @@ impl rayui::App for Pocket {
         }
         for day in ["一", "二", "三", "四", "五", "六", "日"] {
             text.push(day.to_string());
+        }
+        for (run, _) in lang.week_total(88, 888) {
+            text.push(run);
+        }
+        for (run, _) in lang.week_best(&["一".to_string(), "六".to_string()], 88, 888) {
+            text.push(run);
         }
         text
     }
@@ -687,6 +715,7 @@ impl rayui::App for Pocket {
                 self.confirm_leave = false;
                 self.screen = Screen::Week;
             }
+            Msg::Flip(dir) => self.flip_to += std::f32::consts::PI * dir as f32,
             Msg::BackToTimer => {
                 self.confirm_leave = false;
                 self.screen = Screen::Timer;
@@ -724,6 +753,22 @@ impl rayui::App for Pocket {
         let step = (cx.now - self.last_now).clamp(0.0, 1.0);
         self.last_now = cx.now;
         let mut changed = self.timer.tick(step);
+        // The fruit eases towards the turn it was sent on, a share of what is
+        // left each second, and settles exactly on it.
+        // The loop can idle for as long as the pad is still, so a frame's step
+        // is no guide to how long the turn has been shown: hold it to a frame's
+        // worth and the turn keeps its pace.
+        if self.flip != self.flip_to {
+            let left = self.flip_to - self.flip;
+            let frame = (step as f32).min(1.0 / 30.0);
+            let moved = left * (1.0 - (-FLIP_SPEED * frame).exp());
+            self.flip = if moved.abs() < left.abs() * 0.02 {
+                self.flip_to
+            } else {
+                self.flip + moved
+            };
+            changed = true;
+        }
         // The header shows minutes only, so reading the clock every half minute
         // is enough.
         let at = (cx.now / 30.0) as u64;
@@ -811,7 +856,11 @@ fn tell_page(here: u8) {
 /// drawings' own.
 #[derive(Clone, Copy)]
 struct Skin {
-    art: &'static ImageSource,
+    /// The fruit with its twelve marks, seen from the front; the turn puts its
+    /// back to the player and this one away.
+    face: &'static ImageSource,
+    /// The fruit's back, the other side of the turn.
+    back: &'static ImageSource,
     /// The page: cream by day, black by night.
     page: Color,
     /// The title, the hour and the battery.
@@ -836,7 +885,8 @@ struct Skin {
 
 /// The day: a cream page around a red fruit, red lettering.
 const DAY: Skin = Skin {
-    art: &DAY_ART,
+    face: &DAY_FACE,
+    back: &DAY_BACK,
     page: rgb(0xFEF4DA),
     header: rgb(0xC53F31),
     phase: rgb(0xC53F31),
@@ -875,7 +925,8 @@ const LETTERED_PILL: Color = rgb(0xFEF4DA);
 
 /// The night: a black page around a darker fruit, the same red lettering.
 const NIGHT: Skin = Skin {
-    art: &NIGHT_ART,
+    face: &NIGHT_FACE,
+    back: &NIGHT_BACK,
     page: rgb(0x000000),
     header: rgb(0xC53F31),
     phase: rgb(0xC53F31),
@@ -893,12 +944,24 @@ fn skin_of(night: bool) -> Skin {
     if night { NIGHT } else { DAY }
 }
 
-/// The two tomatoes, kept in the program so a package never has to find an
-/// asset file.
-static DAY_ART: ImageSource =
-    ImageSource::bytes("tomato-day", include_bytes!("../assets/background_daytime.png"));
-static NIGHT_ART: ImageSource =
-    ImageSource::bytes("tomato-night", include_bytes!("../assets/background_night.png"));
+/// The four tomatoes, kept in the program so a package never has to find an
+/// asset file: each skin's fruit from the front and from the back. They carry
+/// the twelve marks, and the page behind them is one flat colour.
+static DAY_FACE: ImageSource =
+    ImageSource::bytes("tomato-day", include_bytes!("../assets/tomato_face_day.png"));
+static DAY_BACK: ImageSource =
+    ImageSource::bytes("tomato-day-back", include_bytes!("../assets/tomato_back_day.png"));
+static NIGHT_FACE: ImageSource =
+    ImageSource::bytes("tomato-night", include_bytes!("../assets/tomato_face_night.png"));
+static NIGHT_BACK: ImageSource =
+    ImageSource::bytes("tomato-night-back", include_bytes!("../assets/tomato_back_night.png"));
+/// The pair of chevrons flanking the action, which the left and right keys turn
+/// the fruit to.
+static ARROWS: ImageSource =
+    ImageSource::bytes("arrows", include_bytes!("../assets/arrows_horizontal.png"));
+/// The soft shadow the fruit rests on, laid straight on the page.
+static SHADOW: ImageSource =
+    ImageSource::bytes("tomato-shadow", include_bytes!("../assets/tomato_shadow.png"));
 /// The switch as the drawings cut it: the day page shows the moon, the night
 /// page the sun, and the focus turns either one red.
 static SWITCH_DAY: ImageSource =
@@ -979,6 +1042,12 @@ struct Face {
     /// The action's own word, painted into the art; the four capsules beside it
     /// letter themselves, so only the focus shows their name.
     action: String,
+    /// How far the fruit has turned about its upright axis, in radians: zero
+    /// faces the player, π shows the back, 2π brings the front round again.
+    flip: f32,
+    /// Which way it is going, −1 left, 1 right, 0 standing still: the side that
+    /// turns away follows it.
+    turn_dir: f32,
     skin: Skin,
 }
 
@@ -999,6 +1068,31 @@ const SECTOR_R: f32 = 145.0;
 const HUB_SHADOW_DROP: f32 = 3.0;
 const HUB_SHADOW_SPREAD: f32 = 6.0;
 const HUB_SHADOW: Color = rgba(0x7A1F16, 0x0D);
+
+/// The fruit's own layer: the cut of it at the mocks' 1024, laid so the dial it
+/// carries meets the hands the page draws — its hub at the mock's hub.
+const FACE_Y: f32 = 41.0;
+const FACE_W: f32 = 583.0;
+const FACE_H: f32 = 605.0;
+/// The chevrons beside the action, cut with the gap the capsule fills.
+/// The shadow's cut, laid under the fruit with its own soft edges; its middle
+/// falls a little below the fruit's bottom edge, on the cream.
+const SHADOW_X: f32 = 362.5;
+const SHADOW_Y: f32 = 643.5;
+const SHADOW_W: f32 = 298.0;
+const SHADOW_H: f32 = 63.0;
+const ARROWS_X: f32 = 820.5;
+const ARROWS_Y: f32 = 323.0;
+const ARROWS_W: f32 = 189.0;
+const ARROWS_H: f32 = 100.0;
+/// Half a turn per press, and the pace the turn takes: the fraction of what is
+/// left that each second covers, so it eases out as it arrives.
+const FLIP_SPEED: f32 = 2.5;
+/// How much taller the near side of the turn stands than the far one, as a
+/// share of the picture's height: the keystone the way round reads from.
+const TURN_PERSPECTIVE: f32 = 0.12;
+/// How much darker the far side of the turn goes, on top of the keystone.
+const TURN_SHADE: f32 = 0.30;
 
 /// Where the labels sit, from the mocks' ink boxes.
 const TITLE_X: f32 = 62.0;
@@ -1122,24 +1216,27 @@ const SWITCH_INSET: f32 = 35.0;
 
 /// The card: its rim, and the trophy astride its top edge.
 const WEEK_CARD_X: f32 = 100.0;
-const WEEK_CARD_Y: f32 = 137.0;
+const WEEK_CARD_Y: f32 = 102.0;
 const WEEK_CARD_W: f32 = 819.0;
-const WEEK_CARD_H: f32 = 169.0;
+const WEEK_CARD_H: f32 = 202.0;
 const WEEK_CARD_R: f32 = 10.0;
 const WEEK_TROPHY_X: f32 = 486.0;
-const WEEK_TROPHY_TOP: f32 = 112.0;
+const WEEK_TROPHY_TOP: f32 = 73.0;
 const WEEK_TROPHY_SIZE: f32 = 48.0;
 /// How far the gap in the card's top edge reaches past the trophy, each side.
 const WEEK_TROPHY_GAP: f32 = 26.0;
-const WEEK_TITLE_CY: f32 = 194.0;
-const WEEK_LINE_CY: f32 = 248.5;
+const WEEK_TITLE_CY: f32 = 151.0;
+/// The week's summary takes two lines over the card: what it adds up to, then
+/// its best day.
+const WEEK_LINE1_CY: f32 = 212.0;
+const WEEK_LINE2_CY: f32 = 257.0;
 /// The card's rim and the week's floor, a white that reads on the dark page.
 const WEEK_RIM: Color = rgba(0xFFFFFF, 0x14);
 
 /// The columns of tomatoes: their first centre, their step, the floor they stand
 /// on and the highest a stack may reach, one tomato per session.
 const WEEK_COL_X: f32 = 116.0;
-const WEEK_COL_STEP: f32 = 131.33;
+const WEEK_COL_STEP: f32 = 131.83;
 const WEEK_FLOOR: f32 = 589.0;
 const WEEK_CEIL: f32 = 373.0;
 const TOMATO: f32 = 34.0;
@@ -1154,6 +1251,69 @@ const WEEK_AXIS_H: f32 = 12.0;
 const WEEK_LABEL_CY: f32 = 635.5;
 const WEEK_LABEL_SIZE: f32 = 40.0;
 
+/// A disc on the screen, narrowed to `narrow` of its width: a circle while the
+/// fruit faces the player, an upright oval as it turns.
+/// A picture stood on the vertical line through its middle and turned `deg`
+/// away from the player, the eye `distance` off: each column of it is taller the
+/// nearer it is, so the far side of the turn recedes and the way it went shows.
+/// rayui's own `turned_quads` takes a render target, whose rows run the other
+/// way; this one is laid on a picture loaded from a file, so its corners go the
+/// way the file's own rows do. Call it inside [`Painter::turned_batch`]: the
+/// columns are drawn premultiplied, as that batch expects.
+fn turned(p: &Painter, tex: ffi::Texture2D, cx: f32, cy: f32, w: f32, h: f32, squeeze: f32, far: f32) {
+    let a = p.opacity.clamp(0.0, 1.0);
+    if tex.id == 0 || w <= 0.0 || h <= 0.0 || a <= 0.0 {
+        return;
+    }
+    let (cx, cy) = (cx + p.origin.0, cy + p.origin.1);
+    let strips = if squeeze >= 0.999 { 1 } else { 24 };
+    let t = (a * 255.0).round() as u8;
+    // How far out towards either edge a column stands, from the middle out: the
+    // edge that turns away stands shorter and the one coming round taller.
+    let side = |u: f32| (u - 0.5) * 2.0;
+    let taper = |u: f32| (1.0 - TURN_PERSPECTIVE * far * side(u)).clamp(0.86, 1.14);
+    let lit = |u: f32| {
+        let shade = (1.0 - TURN_SHADE * far * side(u)).clamp(0.62, 1.08);
+        (t as f32 * shade).round() as u8
+    };
+    unsafe {
+        ffi::rlCheckRenderBatchLimit(4 * strips);
+        ffi::rlSetTexture(tex.id);
+        ffi::rlBegin(ffi::RL_QUADS as i32);
+        for strip in 0..strips {
+            let (u0, u1) = (strip as f32 / strips as f32, (strip + 1) as f32 / strips as f32);
+            // Each column lands where the turn carries it, its two upright edges
+            // set by how far out they stand.
+            let across = |u: f32| (u - 0.5) * w * squeeze;
+            let (k0, k1) = (taper(u0), taper(u1));
+            // Each column reaches a little past its neighbour: laid edge to edge
+            // they leave hairline gaps the cream shows through.
+            let reach = if strips > 1 { 0.8 } else { 0.0 };
+            let (x0, x1) = (cx + across(u0) * k0, cx + across(u1) * k1 + reach);
+            // The shade runs with the column's place rather than in steps from
+            // strip to strip, so the turn reads as one surface.
+            let (c0, c1) = (lit(u0), lit(u1));
+            for (u, v, x, y, c) in [
+                (u0, 0.0, x0, cy - h / 2.0 * k0, c0),
+                (u0, 1.0, x0, cy + h / 2.0 * k0, c0),
+                (u1, 1.0, x1, cy + h / 2.0 * k1, c1),
+                (u1, 0.0, x1, cy - h / 2.0 * k1, c1),
+            ] {
+                ffi::rlColor4ub(c, c, c, t);
+                ffi::rlTexCoord2f(u, v);
+                ffi::rlVertex2f(x * p.scale, y * p.scale);
+            }
+        }
+        ffi::rlEnd();
+        ffi::rlSetTexture(0);
+    }
+}
+
+fn disc(p: &mut Painter, cx: f32, cy: f32, r: f32, narrow: f32, c: Color) {
+    let (w, radius) = (2.0 * r * narrow, r * narrow);
+    p.rect(cx - r * narrow, cy - r, w, 2.0 * r, radius, c);
+}
+
 /// Splits the reward's line after its first exclamation, for a strip of cream
 /// too narrow to hold the whole line at the tally's size.
 fn split_reward(won: &str) -> Option<(&str, &str)> {
@@ -1163,9 +1323,10 @@ fn split_reward(won: &str) -> Option<(&str, &str)> {
     (!tail.is_empty()).then_some((head, tail))
 }
 
-/// Paints the skin's art, the dial on it, and the labels: twelve marks, an hour
-/// hand fixed at twelve and the minute hand at the minutes left, the wash
-/// between them turning back towards twelve as the phase runs out.
+/// Paints the page, the fruit on it and the dial's hands: an hour hand fixed at
+/// twelve and the minute hand at the minutes left, the wash between them turning
+/// back towards twelve as the phase runs out. Left and right turn the fruit about
+/// its upright axis, half a turn apiece, so the front goes and the back comes.
 fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     // The mocks are drawn on 1024 × 768; every measurement below is in those
     // pixels and lands here through `at`, which keeps the picture centred when
@@ -1176,51 +1337,99 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     let at = |x: f32, y: f32| (ox + x * s, y * s);
     let skin = &face.skin;
 
+    // The page: one flat colour, the drawings' cream by day and black by night,
+    // with the fruit laid on it as its own layer so the turn can carry it off.
     let (ax, ay) = at(0.0, 0.0);
-    let w = 1024.0 * s;
-    let h = 768.0 * s;
-    let key = Key::new(skin.art, w, h, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    p.rect(ax, ay, 1024.0 * s, 768.0 * s, 0.0, skin.page);
+
+    // The shadow the fruit rests on: on the page, under everything else the
+    // page draws, so the tally, the rule and the footer stay over it.
+    let (shx, shy) = at(SHADOW_X, SHADOW_Y);
+    let (shw, shh) = (SHADOW_W * s, SHADOW_H * s);
+    let key = Key::new(&SHADOW, shw, shh, p.scale * p.dpi, 0.0, 0, Fit::Fill);
     if let Some(tex) = p.images.get(&key) {
-        p.texture(tex, ax, ay, w, h, rgb(0xffffff));
+        p.texture(tex, shx, shy, shw, shh, rgb(0xffffff));
+    }
+
+    // The pair of chevrons the action sits between.
+    let (arx, ary) = at(ARROWS_X, ARROWS_Y);
+    let (arw, arh) = (ARROWS_W * s, ARROWS_H * s);
+    let key = Key::new(&ARROWS, arw, arh, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    if let Some(tex) = p.images.get(&key) {
+        p.texture(tex, arx, ary, arw, arh, rgb(0xffffff));
     }
 
     let (cx, cy) = at(HUB_X, HUB_Y);
+    // The turn stands on the fruit's own middle and keeps going the way it was
+    // pressed: a quarter turn shows it edge on, half the back, three quarters
+    // edge on again, the whole of it the front once more. Nothing is folded
+    // back on itself, so pressing left keeps turning left.
+    let (sin, cos) = face.flip.sin_cos();
+    let front = cos >= 0.0;
+    let narrow = cos.abs();
+    // Which edge is turning away: the way the turn is going. At rest there is
+    // no edge away, as the face stands square to the player.
+    let far = face.turn_dir * sin.abs();
+    let across = |x: f32| cx + (x - cx) * narrow;
 
-    // The wash runs from twelve, clockwise, to the minute hand; a whole hour
-    // closes it into a full disc, both ends meeting at twelve.
-    let deg = (face.seconds as f32 / 10.0).min(360.0);
-    if deg > 0.2 {
-        let steps = (deg / 3.0).ceil() as i32;
-        let far = SECTOR_R * s;
-        for step in 0..steps {
-            let a = deg * step as f32 / steps as f32;
-            let b = deg * (step + 1) as f32 / steps as f32;
-            let (s0, c0) = a.to_radians().sin_cos();
-            let (s1, c1) = b.to_radians().sin_cos();
-            p.triangle(
-                (cx, cy),
-                (cx + s0 * far, cy - c0 * far),
-                (cx + s1 * far, cy - c1 * far),
-                skin.wash,
-            );
+    if narrow > 0.01 {
+        let art = if front { skin.face } else { skin.back };
+        // Asked for at the cut's own size, once, and turned by the draw: a key
+        // per angle would have the worker cut a texture for each frame of the
+        // turn, and most would come back too late to be seen.
+        let key = Key::new(art, FACE_W * s, FACE_H * s, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+        if let Some(tex) = p.images.get(&key) {
+            let (_, face_cy) = at(0.0, FACE_Y + FACE_H / 2.0);
+            let (fw, fh) = (FACE_W * s, FACE_H * s);
+            p.turned_batch(|p| turned(p, tex, cx, face_cy, fw, fh, narrow, far));
         }
     }
 
-    // The hour hand stands at twelve for the whole phase; the minute hand is the
-    // time left, so it walks back to twelve as the phase runs out.
-    p.line(cx, cy, cx, cy - HOUR_LEN * s, HOUR_W * s, skin.hand);
-    p.circle(cx, cy - HOUR_LEN * s, HOUR_W * s / 2.0, skin.hand);
-    let (msin, mcos) = deg.to_radians().sin_cos();
-    let (mx, my) = (cx + msin * MINUTE_LEN * s, cy - mcos * MINUTE_LEN * s);
-    p.line(cx, cy, mx, my, MINUTE_W * s, skin.hand);
-    p.circle(mx, my, MINUTE_W * s / 2.0, skin.hand);
-    // The hub casts a soft dark-red shadow three pixels lower: ten discs, each
-    // a twentieth of the shadow, thinning out to the rim.
-    for step in 0..10 {
-        p.circle(cx, cy + HUB_SHADOW_DROP * s, (HUB_R + HUB_SHADOW_SPREAD - step as f32) * s,
-            HUB_SHADOW);
+    // The hands and the wash belong to the front of the dial: the back of the
+    // fruit is bare, so they leave as it comes round.
+    let deg = (face.seconds as f32 / 10.0).min(360.0);
+    // The hands are ink on the face, not part of the picture: they thin with it
+    // and are gone before it comes edge on, while they are too thin to read.
+    let ink = ((narrow - 0.30) / 0.20).clamp(0.0, 1.0);
+    if front && ink > 0.0 {
+        let before = p.opacity;
+        p.opacity *= ink;
+        // The wash runs from twelve, clockwise, to the minute hand; a whole hour
+        // closes it into a full disc, both ends meeting at twelve.
+        if deg > 0.2 {
+            let steps = (deg / 3.0).ceil() as i32;
+            let far = SECTOR_R * s;
+            for step in 0..steps {
+                let a = deg * step as f32 / steps as f32;
+                let b = deg * (step + 1) as f32 / steps as f32;
+                let (s0, c0) = a.to_radians().sin_cos();
+                let (s1, c1) = b.to_radians().sin_cos();
+                p.triangle(
+                    (cx, cy),
+                    (across(cx + s0 * far), cy - c0 * far),
+                    (across(cx + s1 * far), cy - c1 * far),
+                    skin.wash,
+                );
+            }
+        }
+
+        // The hour hand stands at twelve for the whole phase; the minute hand is
+        // the time left, so it walks back to twelve as the phase runs out.
+        p.line(cx, cy, cx, cy - HOUR_LEN * s, HOUR_W * s, skin.hand);
+        disc(p, cx, cy - HOUR_LEN * s, HOUR_W * s / 2.0, narrow, skin.hand);
+        let (msin, mcos) = deg.to_radians().sin_cos();
+        let (mx, my) = (cx + msin * MINUTE_LEN * s, cy - mcos * MINUTE_LEN * s);
+        p.line(cx, cy, across(mx), my, MINUTE_W * s, skin.hand);
+        disc(p, across(mx), my, MINUTE_W * s / 2.0, narrow, skin.hand);
+        // The hub casts a soft dark-red shadow three pixels lower: ten discs,
+        // each a twentieth of the shadow, thinning out to the rim.
+        for step in 0..10 {
+            let r = (HUB_R + HUB_SHADOW_SPREAD - step as f32) * s;
+            disc(p, cx, cy + HUB_SHADOW_DROP * s, r, narrow, HUB_SHADOW);
+        }
+        disc(p, cx, cy, HUB_R * s, narrow, skin.mark);
+        p.opacity = before;
     }
-    p.circle(cx, cy, HUB_R * s, skin.mark);
 
     // The page's words on the left: the title — held back for now, the drawings
     // of this round leaving the corner empty — the phase's icon and word, the
@@ -1468,7 +1677,12 @@ fn draw_value_row(
     arrows.set((left_arrow, right_arrow));
 }
 
-fn draw_week(p: &mut Painter, title: &str, line: &str, bars: &[(String, u32)]) {
+fn draw_week(
+    p: &mut Painter,
+    title: &str,
+    lines: &[Vec<(String, bool)>],
+    bars: &[(String, u32, bool)],
+) {
     let (width, _) = viewport();
     let k = width / 1024.0;
     let c = p.colors();
@@ -1493,14 +1707,17 @@ fn draw_week(p: &mut Painter, title: &str, line: &str, bars: &[(String, u32)]) {
 
     let card_cx = card_x + card_w / 2.0;
     p.text_center(title, card_cx, WEEK_TITLE_CY * k, PAGE_TITLE * k, Weight::Bold, c.on_surface);
-    p.text_center(
-        line,
-        card_cx,
-        WEEK_LINE_CY * k,
-        PAGE_TEXT * k,
-        Weight::Regular,
-        c.on_surface_variant,
-    );
+    // The summary line by line, each line of runs set in the page's greys with
+    // its counts lifted out: the week's own counts in the tomato red, the best
+    // day's in white.
+    for (index, runs) in lines.iter().enumerate() {
+        let cy = match index {
+            0 => WEEK_LINE1_CY,
+            _ => WEEK_LINE2_CY,
+        } * k;
+        let ink = if index == 0 { c.primary } else { c.on_surface };
+        draw_runs(p, runs, card_cx, cy, PAGE_TEXT * k, ink);
+    }
 
     // The week's floor the columns stand on.
     let (axis_x, axis_y) = at(WEEK_CARD_X, WEEK_AXIS_Y);
@@ -1508,8 +1725,7 @@ fn draw_week(p: &mut Painter, title: &str, line: &str, bars: &[(String, u32)]) {
 
     let floor = WEEK_FLOOR * k;
     let tomato = TOMATO * k;
-    let last = bars.len().saturating_sub(1);
-    for (index, (label, count)) in bars.iter().enumerate() {
+    for (index, (label, count, today)) in bars.iter().enumerate() {
         let (cx, _) = at(WEEK_COL_X + index as f32 * WEEK_COL_STEP, 0.0);
         // A day's column is the sets it finished, one tomato each; a day with
         // none leaves the floor empty.
@@ -1550,8 +1766,23 @@ fn draw_week(p: &mut Painter, title: &str, line: &str, bars: &[(String, u32)]) {
             WEEK_LABEL_CY * k,
             WEEK_LABEL_SIZE * k,
             Weight::Regular,
-            if index == last { c.primary } else { c.on_surface_variant },
+            if *today { c.primary } else { c.on_surface_variant },
         );
+    }
+}
+
+/// Draws a line of text centred on `cx` at `cy`, its runs one after another: the
+/// body in the page's grey, the runs marked as counts in `ink`.
+fn draw_runs(p: &mut Painter, runs: &[(String, bool)], cx: f32, cy: f32, size: f32, ink: Color) {
+    let body = p.colors().on_surface_variant;
+    let width: f32 = runs
+        .iter()
+        .map(|(text, _)| p.measure(text, size, Weight::Regular))
+        .sum();
+    let mut x = cx - width / 2.0;
+    for (text, count) in runs {
+        let c = if *count { ink } else { body };
+        x += p.text_mid(text, x, cy, size, Weight::Regular, c);
     }
 }
 

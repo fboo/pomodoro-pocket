@@ -276,29 +276,67 @@ impl Lang {
     /// The statistics screen.
     pub fn week_title(self) -> &'static str {
         match self {
-            Lang::En => "This week, 7 days",
-            Lang::Zh => "本周7日战绩",
+            Lang::En => "This week",
+            Lang::Zh => "本周统计",
         }
     }
 
-    /// What the week adds up to, its best day, and what a tomato stands for.
-    pub fn week_line(self, total: u32, best: u32, day: u8) -> String {
+    /// What the week adds up to: the sets finished, and the sessions they took.
+    /// A run marked true is a count, which the page sets in its own colour.
+    pub fn week_total(self, sets: u32, focus: u32) -> Vec<(String, bool)> {
         match self {
-            Lang::En => format!(
-                "{total} sets this week, best day {} {best}, one tomato a set",
-                self.weekday(day)
-            ),
-            Lang::Zh => format!(
-                "本周共完成 {total} 组，最多一天是周{} {best} 组，每完成一组得 1 个番茄",
-                self.weekday(day)
-            ),
+            Lang::En => vec![
+                (sets.to_string(), true),
+                (" sets, ".into(), false),
+                (focus.to_string(), true),
+                (" sessions this week".into(), false),
+            ],
+            Lang::Zh => vec![
+                ("本周共完成 ".into(), false),
+                (sets.to_string(), true),
+                (" 组 ".into(), false),
+                (focus.to_string(), true),
+                (" 个专注".into(), false),
+            ],
+        }
+    }
+
+    /// The day or days that finished the most sets, and what they finished.
+    /// `days` holds the weekdays, already in the language of the page.
+    pub fn week_best(self, days: &[String], best: u32, focus: u32) -> Vec<(String, bool)> {
+        let joined = match self {
+            Lang::En => days.join(", "),
+            Lang::Zh => format!("周{}", days.join("、")),
+        };
+        let tied = days.len() > 1;
+        match self {
+            Lang::En => vec![
+                ("Best day [".into(), false),
+                (joined, false),
+                ("], ".into(), false),
+                ((if tied { "each " } else { "" }).into(), false),
+                (best.to_string(), true),
+                (" sets, ".into(), false),
+                (focus.to_string(), true),
+                (" sessions".into(), false),
+            ],
+            Lang::Zh => vec![
+                ("最多一天【".into(), false),
+                (joined, false),
+                ("】".into(), false),
+                ((if tied { "各完成 " } else { "完成 " }).into(), false),
+                (best.to_string(), true),
+                (" 组 ".into(), false),
+                (focus.to_string(), true),
+                (" 个专注".into(), false),
+            ],
         }
     }
 
     pub fn nothing_yet(self) -> &'static str {
         match self {
-            Lang::En => "Finish a set and it shows up here.",
-            Lang::Zh => "完成一组专注，这里就会有记录。",
+            Lang::En => "Finish a set and you earn 1 tomato.",
+            Lang::Zh => "每完成一组“专注”得 1 个番茄",
         }
     }
 

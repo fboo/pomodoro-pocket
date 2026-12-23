@@ -37,6 +37,32 @@ path.mkdir(parents=True, exist_ok=True)
 PY
 }
 
+# A save with this week's days up to today filled in, Sunday first: the week
+# page counts Sunday to Saturday, so its columns do not all reach back the same
+# seven days. `seed_week <dir> <night> [counts…]` gives the sets of the last
+# days, the newest of them landing on today.
+seed_week() {
+    local dir=$1 night=$2
+    shift 2
+    python3 - "$dir" "$night" "$@" <<'PY'
+import datetime, pathlib, sys
+dir, night, counts = sys.argv[1], sys.argv[2], sys.argv[3:] or ["0"]
+today = datetime.date.today()
+sunday = today - datetime.timedelta(days=(today.weekday() + 1) % 7)
+counts = [int(c) for c in counts][-((today - sunday).days + 1):]
+first = today - datetime.timedelta(days=len(counts) - 1)
+lines = ["v2", f"day {today.isoformat()}", f"today {counts[-1] * 4}",
+         f"sets {counts[-1]}", "set 0", "focus 25", "short 5", "long 15",
+         "rounds 4", "chime 1", f"night {night}"]
+for index, sets in enumerate(counts):
+    day = first + datetime.timedelta(days=index)
+    lines.append(f"hist {day.isoformat()} {sets * 4} {sets}")
+path = pathlib.Path(dir)
+path.mkdir(parents=True, exist_ok=True)
+(path / "pomodoro-pocket.save").write_text("\n".join(lines) + "\n")
+PY
+}
+
 # 1. A fresh set, paused at the start of the first focus session.
 seed /tmp/pomodoro-shots 0
 shot store/s1.png 45 POMODORO_DEMO="focus,1500,0,0,0," GIZLET_SAVE_DIR=/tmp/pomodoro-shots
@@ -48,8 +74,8 @@ seed /tmp/pomodoro-shots-night 1
 shot store/s3.png 120 POMODORO_DEMO="short,300,4,3,0,focus" GIZLET_SAVE_DIR=/tmp/pomodoro-shots-night
 # 4. The lengths the player chose.
 shot store/s4.png 400 POMODORO_SCREEN=lengths GIZLET_SAVE_DIR=/tmp/pomodoro-shots
-# 5. The last seven days.
-seed /tmp/pomodoro-shots 0 0 2 1 4 3 5 3
+# 5. This week, Sunday to today.
+seed_week /tmp/pomodoro-shots 0 0 0 6 8 6 5 7 7
 shot store/s5.png 400 POMODORO_SCREEN=week GIZLET_SAVE_DIR=/tmp/pomodoro-shots
 
 ls -l store/s*.png
