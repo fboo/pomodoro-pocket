@@ -19,6 +19,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use rayui::images::{Fit, ImageSource, Key};
 use rayui::paint::Painter;
+use rayui::platform::input::Button;
 use rayui::platform::status::Status;
 use raylib_sys::Color;
 use rayui::prelude::*;
@@ -161,10 +162,16 @@ struct Pocket {
     tuning: bool,
     /// What the last save said, shown under the sheet's buttons.
     tune_note: Option<String>,
-    /// A reader of the pad's own buttons, in a tuning build only: L3 is not a
-    /// page key, so the page never sees it, which is what keeps the sheet's way
-    /// in off the hint bar.
+    /// A reader of the pad's own buttons. L3, X, Y and the arrows are not page
+    /// keys: the page binds none of them, so the hint bar never names them.
     pad: Option<rayui::platform::input::Controls>,
+    /// The four held a frame ago, in the order left, right, X, Y, so a press
+    /// acts once.
+    keys: [bool; 4],
+    /// How long each arrow has been held, and when its next repeat falls, so
+    /// holding one turns the fruit on the pad's own beat.
+    key_held: [f32; 2],
+    key_next: [f32; 2],
     /// Whether L3 was held a frame ago, so a press opens the sheet once.
     l3: bool,
     /// The face the timer last asked the fruit to show: true for the back, which
@@ -260,7 +267,10 @@ impl Pocket {
             break_seen: false,
             flash: None,
             flash_now: 0.0,
-            pad: if tune_gate { Some(rayui::platform::input::Controls::new(false)) } else { None },
+            pad: Some(rayui::platform::input::Controls::new(false)),
+            keys: [false; 4],
+            key_held: [0.0; 2],
+            key_next: [0.0; 2],
             l3: false,
             status: Status::read(0),
             status_at: 0,
@@ -373,9 +383,6 @@ impl Pocket {
         // The column starts at the mocks' first capsule; the body already sits
         // below the page's top bar and its own padding.
         let top = CAPSULE_TOP * u - self.theme().density.top_bar - 4.0;
-        // X swaps the light wherever the focus is, so every focusable on the page
-        // carries it; Y opens the settings from anywhere.
-        let lights = lang.lights();
         let ink = skin_of(self.night).ink;
         let reveal = self.reveal;
         let capsule = |rest: &'static ImageSource,
@@ -397,8 +404,6 @@ impl Pocket {
                 .width(Size::Fixed(CAPSULE_W * u))
                 .height(Size::Fixed(CAPSULE_H * u))
                 .on_press(msg)
-                .on_adjust(Msg::Flip)
-                .on_secondary(Msg::Skin, lights)
         };
         // The day and night switch under the capsules, the drawings' own moon on
         // the day page and sun on the night one, turned red by the focus.
@@ -416,9 +421,7 @@ impl Pocket {
         })
             .width(Size::Fixed(SWITCH_W * u))
             .height(Size::Fixed(SWITCH_H * u))
-            .on_press(Msg::Skin)
-            .on_adjust(Msg::Flip)
-            .on_secondary(Msg::Skin, lights);
+            .on_press(Msg::Skin);
         let capsules = column([
             capsule(&RESET_ART, &RESET_LIT, lang.reset(), Msg::Reset, 0),
             capsule(&SKIP_ART, &SKIP_LIT, lang.skip(), Msg::Skip, 1),
@@ -430,9 +433,7 @@ impl Pocket {
                 .width(Size::Fixed(ACTION_W * u))
                 .height(Size::Fixed(ACTION_H * u))
                 .autofocus()
-                .on_press(Msg::Toggle)
-                .on_adjust(Msg::Flip)
-                .on_secondary(Msg::Skin, lights),
+                .on_press(Msg::Toggle),
             capsule(&COG_ART, &COG_LIT, lang.settings(), Msg::OpenLengths, 2),
             capsule(&STATS_ART, &STATS_LIT, lang.stats(), Msg::OpenWeek, 3),
         ])
@@ -457,10 +458,10 @@ impl Pocket {
 
         let side = row([side]).justify(Justify::End).fill();
 
-        // A tuning build opens and shuts the sheet with L3, which the pad reads on
-        // its own: the hint bar says nothing of it, as a shipped build has no
-        // sheet at all.
-        stack([art, side]).fill().on_tertiary(Msg::OpenLengths, lang.settings()).into()
+        // X, Y and the arrows are read off the pad in `tick`, not bound here: a
+        // bound key puts a word on the hint bar, and the bar on this page is to
+        // say only what the pad's walk of the capsules does.
+        stack([art, side]).fill().into()
     }
 
     /// The index of a settings row's arrow record.
@@ -1319,27 +1320,71 @@ impl rayui::App for Pocket {
                 *now = goal;
             }
         }
-        // L3 opens and shuts the sheet in a tuning build. It is read here rather
-        // than bound to the page, as rayui has no page key for it and a bound key
-        // would put a word on the hint bar a shipped build does not have.
-        if self.pad.is_some() {
+        // One read of the pad's own buttons. L3 opens a tuning build's sheet, and
+        // the home page's three shortcuts the hint bar says nothing of come from
+        // the same read: no page key is bound for them, as rayui has none for L3
+        // and a bound key would put a word on the bar.
+        let mut held = [false; 5];
+        if let Some(pad) = self.pad.as_mut() {
+            let raw = pad.read_raw(cx.now);
+            let mut all = raw.pad;
+            all.merge(&raw.keys);
+            held = [
+                Button::Left,
+                Button::Right,
+                Button::X,
+                Button::Y,
+                Button::L3,
+            ]
+            .map(|b| all.down(b));
+        }
+        {
             // Two roads to the same button: the handheld's own pad, which
             // device-input reads, and a gamepad on a desktop, which raylib reads
             // straight off. Either one presses L3.
-            let pad_down = self
-                .pad
-                .as_mut()
-                .map(|pad| pad.read_raw(cx.now).pad.buttons[L3])
-                .unwrap_or(false);
-            let down = pad_down || unsafe { ffi::IsGamepadButtonDown(0, ffi::GamepadButton::GAMEPAD_BUTTON_LEFT_THUMB as i32) };
-            if down && !self.l3 {
+            let l3 = held[4] || unsafe { ffi::IsGamepadButtonDown(0, ffi::GamepadButton::GAMEPAD_BUTTON_LEFT_THUMB as i32) };
+            if l3 && !self.l3 {
                 self.tuning = !self.tuning;
                 self.tune_note = None;
                 self.sway = Some(cx.now);
                 changed = true;
             }
-            self.l3 = down;
+            self.l3 = l3;
         }
+        // The home page's own three: Y opens the sheet, X swaps the light, and
+        // the arrows turn the fruit half a turn the way they were pressed — the
+        // same messages the page used to send, so the keys act as they always
+        // have while the bar no longer names them. The arrows keep the pad's
+        // held repeats; the other two act once a press.
+        let home = self.screen == Screen::Timer && !self.confirm_leave && !self.tuning;
+        if home {
+            if held[3] && !self.keys[3] {
+                self.update(Msg::OpenLengths, cx);
+            }
+            if held[2] && !self.keys[2] {
+                self.update(Msg::Skin, cx);
+            }
+            for (i, dir) in [-1i8, 1].into_iter().enumerate() {
+                if !held[i] {
+                    self.key_held[i] = 0.0;
+                    continue;
+                }
+                if !self.keys[i] {
+                    self.key_held[i] = 0.0;
+                    self.key_next[i] = KEY_REPEAT_DELAY;
+                    self.update(Msg::Flip(dir), cx);
+                } else {
+                    self.key_held[i] += step as f32;
+                    if self.key_held[i] >= self.key_next[i] {
+                        self.key_next[i] += KEY_REPEAT_EVERY;
+                        self.update(Msg::Flip(dir), cx);
+                    }
+                }
+            }
+        } else {
+            self.key_held = [0.0; 2];
+        }
+        self.keys = [held[0], held[1], held[2], held[3]];
         // The greeting holds the back for a moment, then sends the fruit round.
         // The hold keeps asking for frames, so the turn starts on its beat
         // instead of on the loop's next waking.
@@ -1823,6 +1868,10 @@ const ARROWS_H: f32 = 100.0;
 const FLIP_SPEED: f32 = 2.5;
 /// How long the first page holds the fruit's back before it turns it round.
 const ENTRANCE_HOLD: f64 = 1.0;
+/// How long an arrow is held before it repeats, and how often after that: the
+/// pad's own beat, so a held arrow turns the fruit as it always has.
+const KEY_REPEAT_DELAY: f32 = 0.38;
+const KEY_REPEAT_EVERY: f32 = 0.075;
 /// How long the page's own furniture takes to come in behind the greeting.
 const REVEAL_TIME: f32 = 0.45;
 /// The flash a silent phase end gets: three pulses, a beat apart.
@@ -1841,9 +1890,6 @@ const TURN_LIGHT: f32 = 0.22;
 /// Seconds the focus may rest on a capsule before the page brings it back to
 /// the action, so a player who put the pad down is not left on the cheese.
 const PARKED_FOR: f64 = 10.0;
-/// L3's place in the pad's button list, which a tuning build reads to open its
-/// sheet without putting a key on the page.
-const L3: usize = 14;
 /// Where the fruit comes home from: some thirty degrees off, about the same
 /// upright axis the pads turn it on.
 const SWAY_FROM: f32 = 30.0;
