@@ -476,7 +476,7 @@ impl Pocket {
         let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
         let lang = self.lang;
         custom(move |p, r, s| draw_value_row(p, r, &label, &value, &slot, &arrows, s))
-            .height(Size::Fixed(68.0 * u))
+            .height(Size::Fixed(66.0 * u))
             .fill_width()
             .on_adjust(move |d| Msg::Adjust(field, d))
             .on_press(Msg::Step(field))
@@ -627,6 +627,66 @@ impl Pocket {
         .on_tertiary(Msg::BackToTimer, lang.done())
     }
 
+    /// One half of the buttons' line: the pill, outlined or filled, hugging
+    /// the outside end of the half. The half's own rectangle is what the pad
+    /// walks on; the pill keeps the ring, so the focus shows on the button
+    /// itself as it always has.
+    fn button_half(
+        &self,
+        label: &str,
+        filled: bool,
+        msg: Msg,
+        u: f32,
+        right: bool,
+    ) -> Element<Msg> {
+        let lang = self.lang;
+        let text = label.to_string();
+        custom(move |p, r, s| {
+            let c = p.colors();
+            let d = p.theme.density;
+            // The right half's rectangle drops the two pixels that give Up a
+            // step back to the left button; the pill it draws stays on the
+            // line's own top.
+            let top = r.y - if right { 2.0 * u } else { 0.0 };
+            let area = Rect::new(r.x, top, r.w, 54.0 * u);
+            let style = p.theme.text(Type::Label);
+            let w = (p.measure(&text, style.size, style.weight) + d.padding * 2.0)
+                .max(d.control_height * 1.6)
+                .min((area.w - d.padding * 2.0).max(0.0));
+            let h = d.control_height;
+            let x = if right {
+                area.right() - d.padding - w
+            } else {
+                area.x + d.padding
+            };
+            let y = area.cy() - h / 2.0;
+            let radius = h / 2.0;
+            if s.focused {
+                p.focus_ring(x, y, w, h, radius, s.pop);
+            }
+            let (fg, bg) = if filled { (c.on_primary, Some(c.primary)) } else { (c.primary, None) };
+            match bg {
+                Some(bg) => {
+                    p.shadow(x, y, w, h, radius, 4.0, 0.35);
+                    p.rect(x, y, w, h, radius, bg);
+                }
+                None => p.outline(x, y, w, h, radius, 2.0, c.outline),
+            }
+            let layer = p.theme.states.opacity(&States { focused: false, ..*s });
+            if layer > 0.0 {
+                p.rect(x, y, w, h, radius, alpha(fg, layer));
+            }
+            let shown = p.fit(&text, (w - h * 0.6).max(0.0), style.size, style.weight);
+            let tw = p.measure(&shown, style.size, style.weight);
+            p.text_mid(&shown, x + (w - tw) / 2.0, area.cy(), style.size, style.weight, fg);
+        })
+        .height(Size::Fixed(54.0 * u))
+        .width(Size::Fill(1.0))
+        .on_press(msg)
+        .on_secondary(Msg::Defaults, lang.defaults())
+        .on_tertiary(Msg::BackToTimer, lang.done())
+    }
+
     fn lengths_page(&self) -> Element<Msg> {
         let lang = self.lang;
         let s = self.timer.settings;
@@ -685,31 +745,23 @@ impl Pocket {
             .gap(0.0)
             .align(Align::Start)
             .fill_width(),
-            custom(|_, _, _| {}).height(Size::Fixed(18.0 * u)).fill_width(),
-            // The pair sits at the row's two ends, and the frame finds the
-            // pad's way by rectangles alone: side by side on one line, the far
-            // button scores behind the rows overhead, so Down would never cross
-            // to it. Letting the right-hand one drop two pixels — invisible at
-            // this width — gives Down a step to take.
+            custom(|_, _, _| {}).height(Size::Fixed(26.0 * u)).fill_width(),
+            // The buttons split the line the same way the switches do: two
+            // halves whose rectangles touch, the right one running two pixels
+            // longer, so Up and Down walk from one to the other instead of
+            // leaving the left button out of the pad's reach. Each pill hugs
+            // the outside end of its half, and no rule is drawn under them.
             row([
-                button(lang.defaults())
-                    .button_style(ButtonStyle::Outlined)
-                    .on_press(Msg::Defaults)
-                    .on_secondary(Msg::Defaults, lang.defaults())
-                    .on_tertiary(Msg::BackToTimer, lang.done()),
+                self.button_half(lang.defaults(), false, Msg::Defaults, u, false),
                 column([
-                    custom(move |_, _, _| {})
+                    custom(|_, _, _| {})
                         .width(Size::Fixed(1.0 * u))
                         .height(Size::Fixed(2.0 * u)),
-                    button(lang.done())
-                        .button_style(ButtonStyle::Filled)
-                        .on_press(Msg::BackToTimer)
-                        .on_secondary(Msg::Defaults, lang.defaults())
-                        .on_tertiary(Msg::BackToTimer, lang.done()),
-                ]),
+                    self.button_half(lang.done(), true, Msg::BackToTimer, u, true),
+                ])
+                .width(Size::Fill(1.0)),
             ])
-            .gap(14.0)
-            .justify(Justify::SpaceBetween)
+            .gap(0.0)
             .align(Align::Start)
             .fill_width(),
             // The footnote reads at 24 with 33 between its lines, its bullets
