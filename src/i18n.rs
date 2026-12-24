@@ -209,7 +209,7 @@ impl Lang {
 
     pub fn chime_row(self) -> &'static str {
         match self {
-            Lang::En => "Chime at the end",
+            Lang::En => "Chime when a phase ends",
             Lang::Zh => "结束时播提示音",
         }
     }
@@ -217,7 +217,7 @@ impl Lang {
     /// The switch that turns the fruit to its back while a break runs.
     pub fn flip_row(self) -> &'static str {
         match self {
-            Lang::En => "Flip on breaks",
+            Lang::En => "Turn the dial on breaks",
             Lang::Zh => "休息时翻转钟表",
         }
     }

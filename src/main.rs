@@ -50,8 +50,6 @@ enum Msg {
     Adjust(Field, i8),
     /// A click on a settings row: the row decides left or right by the mouse.
     Step(Field),
-    /// Walks between the two switches that share a settings line.
-    SwitchPick(i8),
     Defaults,
     /// Switches between the day and the night.
     Skin,
@@ -161,9 +159,6 @@ struct Pocket {
     /// Whether this break has been started, so a break paused mid-way keeps the
     /// back it turned rather than coming round again.
     break_seen: bool,
-    /// Which of the two switches on the settings line the action flips: 0 the
-    /// chime, 1 the break's turn.
-    switches: i8,
     /// When the phase-end flash began, while it is still washing the page.
     flash: Option<f64>,
     /// How bright that flash is this frame, 0 to 1.
@@ -245,7 +240,6 @@ impl Pocket {
             tune_note: None,
             face_back: false,
             break_seen: false,
-            switches: 0,
             flash: None,
             flash_now: 0.0,
             pad: if tune_gate { Some(rayui::platform::input::Controls::new(false)) } else { None },
@@ -482,30 +476,6 @@ impl Pocket {
             .on_tertiary(Msg::BackToTimer, lang.done())
     }
 
-    /// The two settings that are only on or off, sharing one line: each keeps
-    /// its words and switch against its own end, and the mark shows which one
-    /// the action flips. One element, so the frame's own way through the page
-    /// passes over them as over any other row — a pair of columns side by side
-    /// would leave the far one out of the pad's reach.
-    fn switch_band(&self, u: f32) -> Element<Msg> {
-        let lang = self.lang;
-        let s = self.timer.settings;
-        let left = (lang.chime_row().to_string(), s.chime);
-        let right = (lang.flip_row().to_string(), s.flip_break);
-        let side = self.switches;
-        // The action flips the marked one; a click does too, so the pair behaves
-        // the same under the pointer as under the pad and never flips the one the
-        // player is not looking at.
-        let tapped = if side == 0 { Field::Chime } else { Field::Flip };
-        custom(move |p, r, st| draw_switch_band(p, r, &left, &right, side, st))
-            .height(Size::Fixed(68.0 * u))
-            .fill_width()
-            .on_adjust(Msg::SwitchPick)
-            .on_press(Msg::Adjust(tapped, 1))
-            .on_secondary(Msg::Defaults, lang.defaults())
-            .on_tertiary(Msg::BackToTimer, lang.done())
-    }
-
     /// The swing's numbers as a column of rows, standing where the capsules
     /// stand while the sheet is open: left and right move the focused row's
     /// number and the swing plays again to show what it does, 保存 writes the
@@ -611,7 +581,18 @@ impl Pocket {
                 slot.clone(),
                 u,
             ),
-            self.switch_band(u),
+            list_row(lang.chime_row())
+                .height(Size::Fixed(54.0 * u))
+                .with_switch(s.chime)
+                .on_press(Msg::Adjust(Field::Chime, 1))
+                .on_secondary(Msg::Defaults, lang.defaults())
+                .on_tertiary(Msg::BackToTimer, lang.done()),
+            list_row(lang.flip_row())
+                .height(Size::Fixed(54.0 * u))
+                .with_switch(s.flip_break)
+                .on_press(Msg::Adjust(Field::Flip, 1))
+                .on_secondary(Msg::Defaults, lang.defaults())
+                .on_tertiary(Msg::BackToTimer, lang.done()),
             // The pair sits at the row's two ends, and the frame finds the
             // pad's way by rectangles alone: side by side on one line, the far
             // button scores behind the rows overhead, so Down would never cross
@@ -667,7 +648,7 @@ impl Pocket {
                 .fill_width()
             },
         ])
-        .gap(8.0)
+        .gap(4.0)
         .fill_width();
         rows.into()
     }
@@ -1013,11 +994,6 @@ impl rayui::App for Pocket {
                 if settings.adjust(field, dir) {
                     self.timer.set_settings(settings);
                 }
-            }
-            // Left and right walk between the two switches on their shared line;
-            // the action flips the one the row marks.
-            Msg::SwitchPick(dir) => {
-                self.switches = (self.switches + dir).clamp(0, 1);
             }
             Msg::Defaults => {
                 let settings = Settings { chime: self.timer.settings.chime, ..Settings::default() };
@@ -1516,8 +1492,6 @@ const FLIP_SPEED: f32 = 2.5;
 const ENTRANCE_HOLD: f64 = 1.0;
 /// How long the page's own furniture takes to come in behind the greeting.
 const REVEAL_TIME: f32 = 0.45;
-/// The grey rail of a switch that is off.
-const SWITCH_OFF: Color = Color { r: 0x77, g: 0x77, b: 0x77, a: 0x59 };
 /// The flash a silent phase end gets: three pulses, a beat apart.
 const FLASH_PULSE: f32 = 0.18;
 const FLASH_GAP: f32 = 0.22;
@@ -2307,67 +2281,6 @@ fn draw_tune_row(p: &mut Painter, r: Rect, label: &str, value: &str, share: f32,
         p.rect(x0, cy - 3.0, w * share, 6.0, 3.0, ink);
     }
     p.circle(x0 + w * share, cy, 8.0, ink);
-}
-
-/// The settings that are only on or off, both on one line: each keeps its words
-/// and switch against its own end, and the mark — the focus block, or the
-/// pointer's — shows which one the action flips.
-fn draw_switch_band(
-    p: &mut Painter,
-    r: Rect,
-    left: &(String, bool),
-    right: &(String, bool),
-    side: i8,
-    s: &States,
-) {
-    let c = p.colors();
-    let d = p.theme.density;
-    let radius = p.theme.shape.medium;
-    let half = r.w / 2.0;
-    let mark = if side == 0 {
-        Rect::new(r.x, r.y, half, r.h)
-    } else {
-        Rect::new(r.x + half, r.y, r.w - half, r.h)
-    };
-    let block = mark.grow(-7.0);
-    if s.focused {
-        p.rect(block.x, block.y, block.w, block.h, radius, c.surface_variant);
-        p.focus_ring(block.x, block.y, block.w, block.h, radius, s.pop);
-    } else if s.hovered || s.pressed {
-        let a = if s.pressed { 0.55 } else { 0.35 };
-        p.rect(block.x, block.y, block.w, block.h, radius, alpha(c.surface_variant, a));
-    }
-    p.rect(r.x + d.padding, r.bottom() - 1.0, r.w - d.padding * 2.0, 1.0, 0.0, alpha(c.outline, 0.6));
-    switch_group(p, Rect::new(r.x, r.y, half, r.h), &left.0, left.1, false, s);
-    switch_group(p, Rect::new(r.x + half, r.y, r.w - half, r.h), &right.0, right.1, true, s);
-}
-
-/// One pair of words and its switch, kept against its own end of the line.
-fn switch_group(p: &mut Painter, r: Rect, label: &str, on: bool, right: bool, s: &States) {
-    let c = p.colors();
-    let d = p.theme.density;
-    let body = p.theme.text(Type::Body);
-    let cy = r.cy();
-    // The switch is the mocks' size, its words a hand's width to the side of it,
-    // and the pair keeps inside its half of the line.
-    let (w, h) = (72.0, 36.0);
-    let between = 44.0;
-    let dim = if s.disabled { 0.5 } else { 1.0 };
-    let room = (r.w - d.padding * 2.0 - w - between).max(40.0);
-    let shown = p.fit(label, room, body.size, body.weight);
-    let words = p.measure(&shown, body.size, body.weight);
-    let sx = if right {
-        let sx = r.right() - d.padding - w;
-        p.text_right(&shown, sx - between, cy, body.size, body.weight, alpha(c.on_surface, dim));
-        sx
-    } else {
-        let sx = r.x + d.padding + words + between;
-        p.text_mid(&shown, r.x + d.padding, cy, body.size, body.weight, alpha(c.on_surface, dim));
-        sx
-    };
-    p.rect(sx, cy - h / 2.0, w, h, h / 2.0, alpha(if on { c.primary } else { SWITCH_OFF }, dim));
-    let knob = if on { sx + w - h / 2.0 } else { sx + h / 2.0 };
-    p.circle(knob, cy, h / 2.0 - 4.0, alpha(rgb(0xFFFFFF), dim));
 }
 
 fn draw_value_row(
