@@ -103,6 +103,11 @@ struct Pocket {
     /// write it whenever one of them draws with the focus, so leaving needs no
     /// extra word from the frame.
     settings_focus: Rc<Cell<usize>>,
+    /// How many times the sheet's walk has come round one of its ends. It keys
+    /// the sheet, so the page is built anew when the walk steps off the last row
+    /// onto the first, or off the first onto the last, and the focus starts on
+    /// the row the step names.
+    sheet_round: u64,
     /// The turn of the fruit: how far it has gone and where it is going, in
     /// radians, half a turn for each press of left or right.
     flip: f32,
@@ -268,6 +273,7 @@ impl Pocket {
             break_started: None,
             visits: 0,
             settings_focus: Rc::new(Cell::new(0)),
+            sheet_round: 0,
             arrows: [
                 Rc::new(Cell::new((0.0, 0.0))),
                 Rc::new(Cell::new((0.0, 0.0))),
@@ -483,7 +489,10 @@ impl Pocket {
 
     /// A settings row a pointer can step both ways: the value sits between two
     /// arrows, and a click on either one moves the value that way, while the
-    /// row itself keeps the frame's left and right for the pad.
+    /// row itself keeps the frame's left and right for the pad. `lift` holds the
+    /// row's rectangle back from its drawing by that many pixels, so a phantom
+    /// row can stand over it and the walk up out of it has somewhere to land;
+    /// the drawing keeps the lines the design draws.
     fn value_row(
         &self,
         label: String,
@@ -492,6 +501,7 @@ impl Pocket {
         slot: Rc<Vec<String>>,
         u: f32,
         extra: f32,
+        lift: f32,
     ) -> Element<Msg> {
         let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
         let lang = self.lang;
@@ -501,10 +511,10 @@ impl Pocket {
             if s.focused {
                 mark.set(idx);
             }
-            let drawn = Rect::new(r.x, r.y, r.w, r.h + extra * u);
+            let drawn = Rect::new(r.x, r.y - lift * u, r.w, r.h + (extra + lift) * u);
             draw_value_row(p, drawn, &label, &value, &slot, &arrows, s)
         })
-        .height(Size::Fixed((66.0 - extra) * u))
+        .height(Size::Fixed((66.0 - extra - lift) * u))
             .fill_width()
             .on_adjust(move |d| Msg::Adjust(field, d))
             .on_press(Msg::Step(field))
@@ -742,19 +752,31 @@ impl Pocket {
             lang.sessions(settings::ROUNDS_RANGE.1),
         ]);
         let want = self.settings_focus.get();
+        let mark = self.settings_focus.clone();
         let rows = column([
-            focus_if(
-                self.value_row(
-                    lang.focus_len().to_string(),
-                    lang.minutes(s.focus_min),
-                    Field::Focus,
-                    slot.clone(),
-                    u,
-                    0.0,
+            // The first row's rectangle stands a phantom row's height below its
+            // drawing, and the phantom takes that strip: Up out of the first row
+            // lands on it, and from it the walk comes round to the last.
+            column([
+                round_row(&mark, ROUND_TO_LAST)
+                    .height(Size::Fixed(ROUND_LIFT * u))
+                    .fill_width(),
+                focus_if(
+                    self.value_row(
+                        lang.focus_len().to_string(),
+                        lang.minutes(s.focus_min),
+                        Field::Focus,
+                        slot.clone(),
+                        u,
+                        0.0,
+                        ROUND_LIFT,
+                    ),
+                    0,
+                    want,
                 ),
-                0,
-                want,
-            ),
+            ])
+            .gap(0.0)
+            .fill_width(),
             focus_if(
                 self.value_row(
                     lang.short_len().to_string(),
@@ -762,6 +784,7 @@ impl Pocket {
                     Field::Short,
                     slot.clone(),
                     u,
+                    0.0,
                     0.0,
                 ),
                 1,
@@ -774,6 +797,7 @@ impl Pocket {
                     Field::Long,
                     slot.clone(),
                     u,
+                    0.0,
                     0.0,
                 ),
                 2,
@@ -791,6 +815,7 @@ impl Pocket {
                     // chime half before it finds this row. The gap it leaves is
                     // put back below, so nothing moves on screen.
                     PAIR_CLEAR,
+                    0.0,
                 ),
                 3,
                 want,
@@ -856,33 +881,50 @@ impl Pocket {
             .align(Align::Start)
             .fill_width(),
             // The footnote reads at 24 with 33 between its lines, its bullets
-            // lined up with the rows' labels.
-            {
-                let lines: Vec<String> =
-                    lang.length_hint().iter().map(|line| line.to_string()).collect();
-                custom(move |p, r, _| {
-                    let d = p.theme.density;
-                    for (i, line) in lines.iter().enumerate() {
-                        let cy =
-                            r.y + (HINT_TOP + HINT_LINE / 2.0 + i as f32 * HINT_STEP) * u;
-                        // The ◎ sits in the font's place for it: a ring and its
-                        // dot, drawn rather than shaped.
-                        let cx = r.x + d.padding + HINT_MARK * u;
-                        p.ring(cx, cy, 7.4 * u, 9.0 * u, 0.0, 360.0, HINT_GREY);
-                        p.circle(cx, cy, 2.6 * u, HINT_GREY);
-                        p.text_mid(
-                            line,
-                            r.x + d.padding + HINT_INDENT * u,
-                            cy,
-                            HINT_TEXT * u,
-                            Weight::Regular,
-                            HINT_GREY,
-                        );
-                    }
-                })
-                .height(Size::Fixed(HINT_LINE * 3.0 * u))
-                .fill_width()
-            },
+            // lined up with the rows' labels. A phantom row lies over its top,
+            // under the last button and as wide, so Down out of that button lands
+            // on it and the walk comes round to the first row; it lies in a stack
+            // rather than in the column, so the footnote keeps the place the
+            // design gives it.
+            stack([
+                {
+                    let lines: Vec<String> =
+                        lang.length_hint().iter().map(|line| line.to_string()).collect();
+                    custom(move |p, r, _| {
+                        let d = p.theme.density;
+                        for (i, line) in lines.iter().enumerate() {
+                            let cy =
+                                r.y + (HINT_TOP + HINT_LINE / 2.0 + i as f32 * HINT_STEP) * u;
+                            // The ◎ sits in the font's place for it: a ring and its
+                            // dot, drawn rather than shaped.
+                            let cx = r.x + d.padding + HINT_MARK * u;
+                            p.ring(cx, cy, 7.4 * u, 9.0 * u, 0.0, 360.0, HINT_GREY);
+                            p.circle(cx, cy, 2.6 * u, HINT_GREY);
+                            p.text_mid(
+                                line,
+                                r.x + d.padding + HINT_INDENT * u,
+                                cy,
+                                HINT_TEXT * u,
+                                Weight::Regular,
+                                HINT_GREY,
+                            );
+                        }
+                    })
+                    .height(Size::Fixed(HINT_LINE * 3.0 * u))
+                    .fill_width()
+                },
+                row([
+                    custom(|_, _, _| {})
+                        .width(Size::Fixed((BTN_LEAD + BTN_LEFT_W) * u)),
+                    round_row(&mark, ROUND_TO_TOP)
+                        .width(Size::Fixed(ROUND_MARK_W * u))
+                        .height(Size::Fixed(ROUND_LIFT * u)),
+                ])
+                .height(Size::Fixed(ROUND_LIFT * u))
+                .gap(0.0)
+                .fill_width(),
+            ])
+            .fill_width(),
         ])
         .gap(4.0)
         .fill_width();
@@ -1091,7 +1133,7 @@ impl rayui::App for Pocket {
             // The key carries whether the sheet is open, so the page is built
             // anew for each state instead of reusing the other one.
             Screen::Timer => self.timer_page().key(self.visits + if self.tuning { 1000 } else { 0 }),
-            Screen::Lengths => self.lengths_page(),
+            Screen::Lengths => self.lengths_page().key(self.sheet_round),
             Screen::Week => self.week_page(),
         };
         let back = match self.screen {
@@ -1245,6 +1287,23 @@ impl rayui::App for Pocket {
         let step = (cx.now - self.last_now).clamp(0.0, 1.0);
         self.last_now = cx.now;
         let mut changed = self.timer.tick(step);
+        // The sheet's walk comes round: a step off either end landed on the
+        // phantom row there, which marked itself as it drew with the focus. The
+        // page is built anew with the other end in hand, and the focus starts
+        // there — the same way the sheet comes up on the row it was left on.
+        let round_end = match self.settings_focus.get() {
+            ROUND_TO_LAST => Some(7),
+            ROUND_TO_TOP => Some(0),
+            _ => None,
+        };
+        if let Some(end) = round_end {
+            self.settings_focus.set(end);
+            self.sheet_round = self.sheet_round.wrapping_add(1);
+            // The sheet is built anew, so it comes up as a new page does: keep
+            // drawing until its come-in has run and the focus has landed.
+            self.settle = 40;
+            changed = true;
+        }
         // The two settings switches slide their knobs over about a tenth of a
         // second; the halves are drawn by hand, so the app eases them itself.
         let ease = 1.0 - (-step * 18.0_f64).exp() as f32;
@@ -1567,6 +1626,19 @@ const PAIR_CLEAR: f32 = 10.0;
 const BTN_LEAD: f32 = 472.0;
 const BTN_LEFT_W: f32 = 244.0;
 const BTN_RIGHT_W: f32 = 132.0;
+/// How far the sheet's first row keeps its rectangle back from its drawing: a
+/// phantom row stands in the strip, so Up out of the first row has somewhere to
+/// land. It is the smallest step the frame's search counts.
+const ROUND_LIFT: f32 = 4.0;
+/// How wide the phantom row under the last button is: narrow enough, and near
+/// enough that button's own left edge, that left and right still find nothing
+/// past it — only the step down does.
+const ROUND_MARK_W: f32 = 40.0;
+/// The markers the sheet's phantom rows write as they take the focus, past the
+/// eight rows it draws: a step off the last row comes round to the first, and a
+/// step off the first comes round to the last.
+const ROUND_TO_TOP: usize = 8;
+const ROUND_TO_LAST: usize = 9;
 const HINT_INK: Color = rgba(0xC53F31, 0x80);
 /// A dot of the set's tally no session has reached yet: the drawings' grey, at
 /// the half the lit dots are red at.
@@ -1924,7 +1996,7 @@ const PHASE_X: f32 = 61.0;
 const PHASE_CY: f32 = 292.0;
 const PHASE_SIZE: f32 = 35.0;
 const HINT_X: f32 = 61.0;
-const HINT_CY: f32 = 165.0;
+const HINT_CY: f32 = 107.0;
 const HINT_SIZE: f32 = 35.0;
 /// The fruit's own left edge at the hint line's height: the line stops before
 /// it, so a long line shrinks rather than run onto the red.
@@ -2552,6 +2624,21 @@ fn focus_if(el: Element<Msg>, idx: usize, want: usize) -> Element<Msg> {
     } else {
         el
     }
+}
+
+/// A row the sheet has and does not draw: no size, no paint and, drawn by a
+/// closure rather than one of the frame's own widgets, no ring either. Only the
+/// frame's search sees it, which is what gives a step off either end of the
+/// sheet somewhere to land. It writes its marker as it takes the focus, and the
+/// tick then builds the sheet anew with the other end in hand.
+fn round_row(mark: &Rc<Cell<usize>>, at: usize) -> Element<Msg> {
+    let mark = mark.clone();
+    custom(move |_, _, s| {
+        if s.focused {
+            mark.set(at);
+        }
+    })
+    .focusable()
 }
 
 fn draw_value_row(
