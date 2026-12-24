@@ -13,7 +13,7 @@ mod timer;
 use chime::Chime;
 use i18n::Lang;
 use rayui::ffi;
-use rayui::geom::Rect;
+use rayui::geom::{Insets, Rect};
 use rayui::icons;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -22,7 +22,7 @@ use rayui::paint::Painter;
 use rayui::platform::status::Status;
 use raylib_sys::Color;
 use rayui::prelude::*;
-use rayui::theme::{rgb, rgba, ColorScheme, TextStyle, Theme};
+use rayui::theme::{mix, rgb, rgba, ColorScheme, TextStyle, Theme};
 use settings::{Field, Settings};
 use timer::{Phase, Timer};
 
@@ -102,6 +102,10 @@ struct Pocket {
     /// radians, half a turn for each press of left or right.
     flip: f32,
     flip_to: f32,
+    /// How far each switch's knob has slid, 0 for off and 1 for on, eased by
+    /// the app itself since the two halves are drawn by hand.
+    chime_t: f32,
+    flip_t: f32,
     /// Whether the greeting turn is still to be played: the first page stands
     /// with the fruit's back to the player, holds it, then turns it round.
     greet: bool,
@@ -213,12 +217,16 @@ impl Pocket {
         // ones the last run saved, so a session carries on where it stopped.
         let tune_gate = std::env::var_os("POMODORO_SWAY_TUNE").is_some();
         let tune = if tune_gate { Sway::load().unwrap_or_default() } else { Sway::default() };
+        let chime_t = if timer.settings.chime { 1.0 } else { 0.0 };
+        let flip_t = if timer.settings.flip_break { 1.0 } else { 0.0 };
         Pocket {
             saved,
             timer,
             lang: Lang::from_env(),
             screen,
             chime: Chime::new(),
+            chime_t,
+            flip_t,
             last_now: 0.0,
             last_day_check: 0.0,
             flip: if entrance { std::f32::consts::PI } else { 0.0 },
@@ -538,6 +546,87 @@ impl Pocket {
             .modal()
     }
 
+    /// One half of the switches' line: half a row with its label and its
+    /// switch, the pair standing sixteen apart as the design draws them. The
+    /// halves' rectangles touch, because the frame finds the pad's way by
+    /// rectangles alone and a gap counted across would outweigh the step down
+    /// to the second half; so the sixteen are taken by the highlight's own
+    /// inset, and the right half's rectangle runs two pixels longer at the
+    /// bottom — both are drawn from the line's top, so the step stays out of
+    /// sight. The line then stands a little clear of the buttons, so Down
+    /// reaches the second half before it reaches them.
+    fn switch_half(
+        &self,
+        label: &str,
+        t: f32,
+        field: Field,
+        u: f32,
+        right: bool,
+        height: f32,
+    ) -> Element<Msg> {
+        let lang = self.lang;
+        let text = label.to_string();
+        custom(move |p, r, s| {
+            let c = p.colors();
+            let d = p.theme.density;
+            let radius = p.theme.shape.medium;
+            let area = Rect::new(r.x, r.y, r.w, 54.0 * u);
+            let mut block = area.grow(-7.0);
+            // A pixel off the middle side, so the two highlights stand sixteen
+            // apart and not fourteen.
+            block.w -= 1.0;
+            if right {
+                block.x += 1.0;
+            }
+            if s.focused {
+                p.rect(block.x, block.y, block.w, block.h, radius, c.surface_variant);
+                p.focus_ring(block.x, block.y, block.w, block.h, radius, s.pop);
+            } else if s.hovered || s.pressed {
+                let a = if s.pressed { 1.0 } else { 0.7 };
+                p.rect(block.x, block.y, block.w, block.h, radius, alpha(c.surface_variant, a));
+            } else {
+                // The rule runs out to the middle on each half, leaving the
+                // sixteen between them open, as the design draws it.
+                let (dx, dw) = if right {
+                    (area.x, area.w - d.padding)
+                } else {
+                    (area.x + d.padding, area.w - d.padding)
+                };
+                p.rect(dx, area.bottom() - 1.0, dw.max(0.0), 1.0, 0.0, alpha(c.outline, 0.6));
+            }
+            let cy = area.cy();
+            let (w, h) = (60.0 * u, 34.0 * u);
+            let gap = 52.0 * u;
+            let lx = area.x + d.padding;
+            let body = p.theme.text(Type::Body);
+            // Each half's label and switch hug the outside end of the line: the
+            // left pair from the left edge, the right pair from the right one,
+            // as the design draws them.
+            let text_w = p.measure(&text, body.size, body.weight);
+            let track_x = if right {
+                area.right() - d.padding - w
+            } else {
+                (lx + text_w + gap).min(area.right() - d.padding - w)
+            };
+            let room = if right { track_x - gap } else { track_x - 12.0 };
+            let label_w = (room - lx).max(40.0);
+            let label = p.fit(&text, label_w, body.size, body.weight);
+            if right {
+                p.text_right(&label, track_x - gap, cy, body.size, body.weight, c.on_surface);
+            } else {
+                p.text_mid(&label, lx, cy, body.size, body.weight, c.on_surface);
+            }
+            let off = mix(c.outline, c.on_surface_variant, 0.35);
+            p.rect(track_x, cy - h / 2.0, w, h, h / 2.0, mix(off, c.primary, t));
+            p.circle(track_x + h / 2.0 + (w - h) * t, cy, h / 2.0 - 4.0 * u, rgb(0xffffff));
+        })
+        .height(Size::Fixed(height * u))
+        .width(Size::Fill(1.0))
+        .on_press(Msg::Adjust(field, 1))
+        .on_secondary(Msg::Defaults, lang.defaults())
+        .on_tertiary(Msg::BackToTimer, lang.done())
+    }
+
     fn lengths_page(&self) -> Element<Msg> {
         let lang = self.lang;
         let s = self.timer.settings;
@@ -581,18 +670,22 @@ impl Pocket {
                 slot.clone(),
                 u,
             ),
-            list_row(lang.chime_row())
-                .height(Size::Fixed(54.0 * u))
-                .with_switch(s.chime)
-                .on_press(Msg::Adjust(Field::Chime, 1))
-                .on_secondary(Msg::Defaults, lang.defaults())
-                .on_tertiary(Msg::BackToTimer, lang.done()),
-            list_row(lang.flip_row())
-                .height(Size::Fixed(54.0 * u))
-                .with_switch(s.flip_break)
-                .on_press(Msg::Adjust(Field::Flip, 1))
-                .on_secondary(Msg::Defaults, lang.defaults())
-                .on_tertiary(Msg::BackToTimer, lang.done()),
+            // Both switches share the line the design draws: two half rows
+            // sixteen apart, each of them a place of its own. The halves'
+            // rectangles still touch, since the frame finds the pad's way by
+            // rectangles alone and a gap counted across would outweigh the step
+            // down; the sixteen are taken by padding, and the right-hand half
+            // drops two pixels to give Down a step to take. The line then
+            // stands a little clear of the buttons, so Down reaches the second
+            // half before it reaches them.
+            row([
+                self.switch_half(lang.chime_row(), self.chime_t, Field::Chime, u, false, 54.0),
+                self.switch_half(lang.flip_row(), self.flip_t, Field::Flip, u, true, 56.0),
+            ])
+            .gap(0.0)
+            .align(Align::Start)
+            .fill_width(),
+            custom(|_, _, _| {}).height(Size::Fixed(18.0 * u)).fill_width(),
             // The pair sits at the row's two ends, and the frame finds the
             // pad's way by rectangles alone: side by side on one line, the far
             // button scores behind the rows overhead, so Down would never cross
@@ -1009,6 +1102,21 @@ impl rayui::App for Pocket {
         let step = (cx.now - self.last_now).clamp(0.0, 1.0);
         self.last_now = cx.now;
         let mut changed = self.timer.tick(step);
+        // The two settings switches slide their knobs over about a tenth of a
+        // second; the halves are drawn by hand, so the app eases them itself.
+        let ease = 1.0 - (-step * 18.0_f64).exp() as f32;
+        for (now, want) in [
+            (&mut self.chime_t, self.timer.settings.chime),
+            (&mut self.flip_t, self.timer.settings.flip_break),
+        ] {
+            let goal = if want { 1.0 } else { 0.0 };
+            if (*now - goal).abs() > 0.001 {
+                *now += (goal - *now) * ease;
+                changed = true;
+            } else {
+                *now = goal;
+            }
+        }
         // L3 opens and shuts the sheet in a tuning build. It is read here rather
         // than bound to the page, as rayui has no page key for it and a bound key
         // would put a word on the hint bar a shipped build does not have.
