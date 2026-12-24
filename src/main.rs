@@ -34,7 +34,7 @@ enum Screen {
     Week,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Msg {
     Toggle,
     Skip,
@@ -53,6 +53,14 @@ enum Msg {
     Defaults,
     /// Switches between the day and the night.
     Skin,
+    /// Opens or shuts the tuning sheet, which only a development build has.
+    /// Moves one of the sheet's numbers: which row, and which way.
+    TuneStep(u8, i8),
+    /// Plays the swing again with the numbers as they now stand.
+    TunePlay,
+    /// Writes the numbers into the save folder and prints them for the source.
+    TuneSave,
+    TuneClose,
 }
 
 struct Pocket {
@@ -94,6 +102,42 @@ struct Pocket {
     /// radians, half a turn for each press of left or right.
     flip: f32,
     flip_to: f32,
+    /// Which of the capsules drew the focus last: 0–3 for the four beside the
+    /// action, 4 the light switch, −1 for anything else — the action, a key that
+    /// has just landed, a page that is not the timer. The page's painters write
+    /// their place as they draw and keys clear it, so a value here on a frame
+    /// with no input says the focus rested on that capsule when the page was last
+    /// drawn, which is how the tick finds it parked away from the action.
+    spot: Rc<Cell<i8>>,
+    /// The spot the focus was last found parked in, and when: the timer that
+    /// brings it home starts over whenever the spot changes or a key lands.
+    parked: Option<(i8, f64)>,
+    /// When the page came home from another screen: the fruit leans and straightens
+    /// itself over the next half second, so it does not stand askew on the return.
+    sway: Option<f64>,
+    /// The lean the fruit stands at this frame, in radians, from the sway.
+    tilt: f32,
+    /// Frames still to draw after the page was rebuilt under the player's feet.
+    settle: u8,
+    /// The page has just brought the focus home and the framework's ring does not
+    /// come back with the rebuilt page: the art rings the action itself until a
+    /// key lands and the framework's own ring takes the turn.
+    home_ring: bool,
+    /// The numbers the swing is made of, which the tuning sheet moves.
+    tune: Sway,
+    /// Whether this build has the tuning sheet at all: only one made with
+    /// `POMODORO_SWAY_TUNE` set does, so a shipped build never shows it.
+    tune_gate: bool,
+    /// Whether the sheet is open.
+    tuning: bool,
+    /// What the last save said, shown under the sheet's buttons.
+    tune_note: Option<String>,
+    /// A reader of the pad's own buttons, in a tuning build only: L3 is not a
+    /// page key, so the page never sees it, which is what keeps the sheet's way
+    /// in off the hint bar.
+    pad: Option<rayui::platform::input::Controls>,
+    /// Whether L3 was held a frame ago, so a press opens the sheet once.
+    l3: bool,
 }
 
 impl Pocket {
@@ -136,6 +180,14 @@ impl Pocket {
             _ => Screen::Timer,
         };
         let saved_night = saved.night || std::env::var("POMODORO_NIGHT").is_ok_and(|v| v == "1");
+        // The first page opens with the fruit's back to the player and turns it
+        // right into the front, a once-only greeting. The demo and the shots ask
+        // for a moment of their own, so they open on the front instead.
+        let entrance = std::env::var("POMODORO_DEMO").is_err();
+        // A tuning build opens the sheet on the swing's own numbers, or on the
+        // ones the last run saved, so a session carries on where it stopped.
+        let tune_gate = std::env::var_os("POMODORO_SWAY_TUNE").is_some();
+        let tune = if tune_gate { Sway::load().unwrap_or_default() } else { Sway::default() };
         Pocket {
             saved,
             timer,
@@ -144,8 +196,20 @@ impl Pocket {
             chime: Chime::new(),
             last_now: 0.0,
             last_day_check: 0.0,
-            flip: 0.0,
-            flip_to: 0.0,
+            flip: if entrance { std::f32::consts::PI } else { 0.0 },
+            flip_to: if entrance { std::f32::consts::TAU } else { 0.0 },
+            spot: Rc::new(Cell::new(-1)),
+            parked: None,
+            sway: None,
+            tilt: 0.0,
+            settle: 0,
+            home_ring: false,
+            tune,
+            tune_gate,
+            tuning: false,
+            tune_note: None,
+            pad: if tune_gate { Some(rayui::platform::input::Controls::new(false)) } else { None },
+            l3: false,
             status: Status::read(0),
             status_at: 0,
             toast: None,
@@ -237,8 +301,10 @@ impl Pocket {
             skin: skin_of(self.night),
             action: lang.main_action(timer.running).to_string(),
             flip: self.flip,
-            turn_dir: (self.flip_to - self.flip).signum(),
+            tilt: self.tilt,
+            home_ring: self.home_ring && !self.confirm_leave,
         };
+        let spot = self.spot.clone();
         let art = custom(move |p, r, _| draw_face(p, r, &face)).fill();
 
         // Five capsules on the right, at the mocks' place and size: the two that
@@ -258,9 +324,16 @@ impl Pocket {
         let capsule = |rest: &'static ImageSource,
                        lit: &'static ImageSource,
                        name: &str,
-                       msg: Msg| {
+                       msg: Msg,
+                       place: i8| {
             let name = name.to_string();
-            custom(move |p, r, s| draw_capsule(p, r, s, rest, lit, &name, ink))
+            let spot = spot.clone();
+            custom(move |p, r, s| {
+                if s.focused {
+                    spot.set(place);
+                }
+                draw_capsule(p, r, s, rest, lit, &name, ink)
+            })
                 .width(Size::Fixed(CAPSULE_W * u))
                 .height(Size::Fixed(CAPSULE_H * u))
                 .on_press(msg)
@@ -271,15 +344,21 @@ impl Pocket {
         // the day page and sun on the night one, turned red by the focus.
         let (switch_art, switch_lit) =
             if self.night { (&SWITCH_NIGHT, &SWITCH_NIGHT_LIT) } else { (&SWITCH_DAY, &SWITCH_DAY_LIT) };
-        let switch = custom(move |p, r, s| draw_icon(p, r, s, switch_art, switch_lit))
+        let spot_switch = spot.clone();
+        let switch = custom(move |p, r, s| {
+            if s.focused {
+                spot_switch.set(4);
+            }
+            draw_icon(p, r, s, switch_art, switch_lit)
+        })
             .width(Size::Fixed(SWITCH_W * u))
             .height(Size::Fixed(SWITCH_H * u))
             .on_press(Msg::Skin)
             .on_adjust(Msg::Flip)
             .on_secondary(Msg::Skin, lights);
         let capsules = column([
-            capsule(&RESET_ART, &RESET_LIT, lang.reset(), Msg::Reset),
-            capsule(&SKIP_ART, &SKIP_LIT, lang.skip(), Msg::Skip),
+            capsule(&RESET_ART, &RESET_LIT, lang.reset(), Msg::Reset, 0),
+            capsule(&SKIP_ART, &SKIP_LIT, lang.skip(), Msg::Skip, 1),
             // The action is the framework's filled capsule: its own rim, ring
             // and lettering, so it can hold the focus and read on both skins.
             button("")
@@ -291,8 +370,8 @@ impl Pocket {
                 .on_press(Msg::Toggle)
                 .on_adjust(Msg::Flip)
                 .on_secondary(Msg::Skin, lights),
-            capsule(&COG_ART, &COG_LIT, lang.settings(), Msg::OpenLengths),
-            capsule(&STATS_ART, &STATS_LIT, lang.stats(), Msg::OpenWeek),
+            capsule(&COG_ART, &COG_LIT, lang.settings(), Msg::OpenLengths, 2),
+            capsule(&STATS_ART, &STATS_LIT, lang.stats(), Msg::OpenWeek, 3),
         ])
         .gap(CAPSULE_GAP * u)
         .width(Size::Fixed(ACTION_W * u))
@@ -315,6 +394,9 @@ impl Pocket {
 
         let side = row([side]).justify(Justify::End).fill();
 
+        // A tuning build opens and shuts the sheet with L3, which the pad reads on
+        // its own: the hint bar says nothing of it, as a shipped build has no
+        // sheet at all.
         stack([art, side]).fill().on_tertiary(Msg::OpenLengths, lang.settings()).into()
     }
 
@@ -349,6 +431,68 @@ impl Pocket {
             .on_press(Msg::Step(field))
             .on_secondary(Msg::Defaults, lang.defaults())
             .on_tertiary(Msg::BackToTimer, lang.done())
+    }
+
+    /// The swing's numbers as a column of rows, standing where the capsules
+    /// stand while the sheet is open: left and right move the focused row's
+    /// number and the swing plays again to show what it does, 保存 writes the
+    /// numbers into the save folder, 关闭 puts the capsules back. Only a build
+    /// made with `POMODORO_SWAY_TUNE` set ever draws it.
+    fn tune_side(&self, u: f32) -> Element<Msg> {
+        let mut rows: Vec<Element<Msg>> = Vec::new();
+        for i in 0..5u8 {
+            let label = TUNE_LABELS[i as usize].to_string();
+            let value = self.tune.text(i);
+            let share = self.tune.share(i);
+            let mut line = custom(move |p, r, st| draw_tune_row(p, r, &label, &value, share, st))
+                .height(Size::Fixed(54.0 * u))
+                .fill_width()
+                .on_adjust(move |d| Msg::TuneStep(i, d))
+                .on_press(Msg::TunePlay);
+            if i == 0 {
+                line = line.autofocus();
+            }
+            rows.push(line);
+        }
+        if let Some(note) = &self.tune_note {
+            let note = note.clone();
+            rows.push(
+                custom(move |p, r, _| {
+                    let body = p.theme.text(Type::Caption);
+                    p.text_mid(&note, r.x + 6.0, r.cy(), body.size, body.weight, rgb(0xC53F31));
+                })
+                .height(Size::Fixed(28.0 * u))
+                .fill_width(),
+            );
+        }
+        rows.push(
+            row([
+                button("重放").button_style(ButtonStyle::Tonal).on_press(Msg::TunePlay),
+                button("保存").button_style(ButtonStyle::Filled).on_press(Msg::TuneSave),
+                button("关闭").button_style(ButtonStyle::Filled).on_press(Msg::TuneClose),
+            ])
+            .gap(8.0 * u)
+            .justify(Justify::End)
+            .fill_width(),
+        );
+        let inner = column(rows).gap(6.0 * u).fill_width();
+        // Against the right edge, so the tomato stays in sight while a number
+        // is moved and the swing plays again.
+        // The sheet is white at half strength, so the fruit and the page stay
+        // readable through it while a number is moved.
+        let sheet = card(inner)
+            .width(Size::Fixed(372.0 * u))
+            .pad(16.0)
+            .color(alpha(rgb(0xFFFFFF), 0.5));
+        // Y keeps the numbers without walking the focus down to the buttons; the
+        // replay sits on its own button, as a number moved replays anyway.
+        stack([sheet])
+            .fill()
+            .align(Align::End)
+            .justify(Justify::Center)
+            .padding(Insets::all(20.0))
+            .on_tertiary(Msg::TuneSave, "保存")
+            .modal()
     }
 
     fn lengths_page(&self) -> Element<Msg> {
@@ -634,7 +778,9 @@ impl rayui::App for Pocket {
     fn view(&self) -> Element<Msg> {
         let lang = self.lang;
         let body = match self.screen {
-            Screen::Timer => self.timer_page().key(self.visits),
+            // The key carries whether the sheet is open, so the page is built
+            // anew for each state instead of reusing the other one.
+            Screen::Timer => self.timer_page().key(self.visits + if self.tuning { 1000 } else { 0 }),
             Screen::Lengths => self.lengths_page(),
             Screen::Week => self.week_page(),
         };
@@ -659,6 +805,9 @@ impl rayui::App for Pocket {
             // The capsules sit at the mocks' right margin: 39 of 1024, so the
             // action's 140 wide capsule is flush with their column.
             page = page.margin(COLUMN_MARGIN * viewport().0 / 1024.0);
+        }
+        if self.tune_gate && self.tuning && !self.confirm_leave && self.screen == Screen::Timer {
+            page = page.overlay(Some(self.tune_side(viewport().0 / 1024.0)));
         }
         if self.confirm_leave && self.screen == Screen::Timer {
             page.overlay(Some(
@@ -685,6 +834,14 @@ impl rayui::App for Pocket {
     }
 
     fn update(&mut self, msg: Msg, cx: &mut Cx) {
+        // A key landed: whatever the focus is on, the wait starts over from here,
+        // and the place the last frame recorded is dropped for the next one. The
+        // framework rings the focus itself again, so the art's ring steps back.
+        self.spot.set(-1);
+        self.home_ring = false;
+        if let Some((spot, _)) = self.parked {
+            self.parked = Some((spot, cx.now));
+        }
         match msg {
             Msg::Toggle => {
                 // Starting the long break puts the reward away for the rest of
@@ -701,7 +858,28 @@ impl rayui::App for Pocket {
                 self.saved.night = self.night;
                 let _ = store::save(&self.saved);
             }
-            Msg::AskLeave => self.confirm_leave = true,
+            Msg::AskLeave => {
+                if self.tuning {
+                    self.tuning = false;
+                } else {
+                    self.confirm_leave = true;
+                }
+            }
+            Msg::TuneStep(i, d) => {
+                self.tune.step(i, d);
+                self.sway = Some(cx.now);
+            }
+            Msg::TunePlay => {
+                self.sway = Some(cx.now);
+                self.tilt = self.tune.from.to_radians();
+            }
+            Msg::TuneSave => {
+                self.tune_note = Some(match self.tune.save() {
+                    Ok(path) => format!("已保存到 {}", path.display()),
+                    Err(err) => format!("保存失败：{err}"),
+                });
+            }
+            Msg::TuneClose => self.tuning = false,
             Msg::Stay => self.confirm_leave = false,
             Msg::Leave => {
                 self.persist();
@@ -715,11 +893,15 @@ impl rayui::App for Pocket {
                 self.confirm_leave = false;
                 self.screen = Screen::Week;
             }
+            // A press sends the fruit half a turn the way it was pressed: left
+            // goes clockwise seen from above, right the other way, and every
+            // further press carries on the same way instead of turning back.
             Msg::Flip(dir) => self.flip_to += std::f32::consts::PI * dir as f32,
             Msg::BackToTimer => {
                 self.confirm_leave = false;
                 self.screen = Screen::Timer;
                 self.visits += 1;
+                self.sway = Some(cx.now);
             }
             Msg::Adjust(field, dir) => {
                 let mut settings = self.timer.settings;
@@ -753,6 +935,27 @@ impl rayui::App for Pocket {
         let step = (cx.now - self.last_now).clamp(0.0, 1.0);
         self.last_now = cx.now;
         let mut changed = self.timer.tick(step);
+        // L3 opens and shuts the sheet in a tuning build. It is read here rather
+        // than bound to the page, as rayui has no page key for it and a bound key
+        // would put a word on the hint bar a shipped build does not have.
+        if self.pad.is_some() {
+            // Two roads to the same button: the handheld's own pad, which
+            // device-input reads, and a gamepad on a desktop, which raylib reads
+            // straight off. Either one presses L3.
+            let pad_down = self
+                .pad
+                .as_mut()
+                .map(|pad| pad.read_raw(cx.now).pad.buttons[L3])
+                .unwrap_or(false);
+            let down = pad_down || unsafe { ffi::IsGamepadButtonDown(0, ffi::GamepadButton::GAMEPAD_BUTTON_LEFT_THUMB as i32) };
+            if down && !self.l3 {
+                self.tuning = !self.tuning;
+                self.tune_note = None;
+                self.sway = Some(cx.now);
+                changed = true;
+            }
+            self.l3 = down;
+        }
         // The fruit eases towards the turn it was sent on, a share of what is
         // left each second, and settles exactly on it.
         // The loop can idle for as long as the pad is still, so a frame's step
@@ -767,6 +970,51 @@ impl rayui::App for Pocket {
             } else {
                 self.flip + moved
             };
+            changed = true;
+        }
+        // Coming home from another screen the fruit straightens itself: a lean,
+        // past the mark and back, settling square. The page has to be drawn while
+        // it moves, so the frame keeps asking for one until the wobble is out.
+        if let Some(at) = self.sway {
+            let since = (cx.now - at) as f32;
+            if since >= self.tune.last {
+                self.sway = None;
+                self.tilt = 0.0;
+            } else {
+                self.tilt = sway_angle(since, &self.tune);
+            }
+            changed = true;
+        }
+        // The focus resting on a capsule comes home to the action after a while,
+        // so a pad put down leaves the page ready to start or pause. The spot the
+        // page's painter recorded says where the focus is; a fresh page, another
+        // screen and the leave card all count as home.
+        let spot = if self.screen == Screen::Timer && !self.confirm_leave { self.spot.get() } else { -1 };
+        if spot < 0 {
+            self.parked = None;
+        } else {
+            match self.parked {
+                Some((was, since)) if was == spot => {
+                    if cx.now - since >= PARKED_FOR {
+                        // A new page for the same screen: its key turns over, the
+                        // page is one the frame has not seen, and the action takes
+                        // the focus as it does on a return.
+                        self.visits += 1;
+                        self.spot.set(-1);
+                        self.parked = None;
+                        self.settle = 2;
+                        self.home_ring = true;
+                        changed = true;
+                    }
+                }
+                _ => {
+                    self.parked = Some((spot, cx.now));
+                    changed = true;
+                }
+            }
+        }
+        if self.settle > 0 {
+            self.settle -= 1;
             changed = true;
         }
         // The header shows minutes only, so reading the clock every half minute
@@ -801,6 +1049,7 @@ impl rayui::App for Pocket {
         if self.screen != Screen::Timer && right_clicked() {
             self.screen = Screen::Timer;
             self.confirm_leave = false;
+            self.sway = Some(cx.now);
             changed = true;
         }
         if self.toast.is_some() && cx.now - self.toast_since > 4.0 {
@@ -1047,7 +1296,11 @@ struct Face {
     flip: f32,
     /// Which way it is going, −1 left, 1 right, 0 standing still: the side that
     /// turns away follows it.
-    turn_dir: f32,
+    /// How far the whole clock leans off upright this frame, in radians.
+    tilt: f32,
+    /// Ring the action here: the page came home and the framework's own ring did
+    /// not come back with it.
+    home_ring: bool,
     skin: Skin,
 }
 
@@ -1093,6 +1346,151 @@ const FLIP_SPEED: f32 = 2.5;
 const TURN_PERSPECTIVE: f32 = 0.12;
 /// How much darker the far side of the turn goes, on top of the keystone.
 const TURN_SHADE: f32 = 0.30;
+/// How much of the page's light the whole face takes or loses as it turns, so
+/// that the way of the turn reads on a shape that is the same either way.
+const TURN_LIGHT: f32 = 0.22;
+/// Seconds the focus may rest on a capsule before the page brings it back to
+/// the action, so a player who put the pad down is not left on the cheese.
+const PARKED_FOR: f64 = 10.0;
+/// L3's place in the pad's button list, which a tuning build reads to open its
+/// sheet without putting a key on the page.
+const L3: usize = 14;
+/// Where the fruit comes home from: some thirty degrees off, about the same
+/// upright axis the pads turn it on.
+const SWAY_FROM: f32 = 30.0;
+/// How long the swing takes to come square the first time, and so a quarter of
+/// the spring's period.
+const SWAY_LEG: f32 = 0.20;
+/// How fast the swing dies away, as a share of its speed per second: each
+/// overshoot comes back about half as far as the one before it.
+const SWAY_DAMP: f32 = 1.5;
+/// How far off square counts as still, in degrees: below it the fruit is square,
+/// so the frame stops asking for one.
+const SWAY_STILL: f32 = 0.4;
+/// The second the spring's last overshoot is taken out of it, and the second the
+/// swing is over. Without this the spring keeps trembling a degree or two for
+/// another second, which reads as the picture shivering at the end of the move.
+const SWAY_FADE: f32 = 1.3;
+const SWAY_LAST: f32 = 2.0;
+
+/// The five numbers the swing is made of, as the tuning sheet has them: the
+/// angle it starts from, the seconds to square, the damping, and the seconds the
+/// last overshoot is faded out over and the swing ends. A development build can
+/// move them on the pad; the sheet is the only thing that ever writes them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sway {
+    from: f32,
+    leg: f32,
+    damp: f32,
+    fade: f32,
+    last: f32,
+}
+
+/// What each of the sheet's rows may reach, low to high, and how far one press
+/// of left or right moves it.
+const TUNE_LIMITS: [(f32, f32); 5] =
+    [(-60.0, 60.0), (0.06, 0.60), (0.60, 4.00), (0.20, 3.00), (0.40, 4.00)];
+const TUNE_STEPS: [f32; 5] = [1.0, 0.01, 0.05, 0.05, 0.05];
+/// The sheet's lettering: the page's surface is the tomato itself, so the sheet
+/// writes in the cream the dialogs use rather than the theme's ink.
+const TUNE_INK: Color = Color { r: 0xFE, g: 0xF4, b: 0xDB, a: 0xFF };
+/// The block behind a row that is not the one being moved.
+const TUNE_BLOCK: Color = Color { r: 0x96, g: 0x2D, b: 0x24, a: 0xEE };
+/// The sheet's rows, in the order they are drawn. It is a development sheet and
+/// never shows in a build without `POMODORO_SWAY_TUNE`, so it is written in the
+/// maker's own words rather than the player's language.
+const TUNE_LABELS: [&str; 5] = ["角度", "时长", "阻尼", "淡出", "结束"];
+
+impl Default for Sway {
+    fn default() -> Self {
+        Sway { from: SWAY_FROM, leg: SWAY_LEG, damp: SWAY_DAMP, fade: SWAY_FADE, last: SWAY_LAST }
+    }
+}
+
+impl Sway {
+    /// Row `i`'s number.
+    fn get(&self, i: u8) -> f32 {
+        match i {
+            0 => self.from,
+            1 => self.leg,
+            2 => self.damp,
+            3 => self.fade,
+            _ => self.last,
+        }
+    }
+
+    /// Where row `i`'s number sits between its ends, for the slider's knob.
+    fn share(&self, i: u8) -> f32 {
+        let (lo, hi) = TUNE_LIMITS[i as usize];
+        ((self.get(i) - lo) / (hi - lo)).clamp(0.0, 1.0)
+    }
+
+    /// Row `i`'s number as the sheet shows it.
+    fn text(&self, i: u8) -> String {
+        match i {
+            0 => format!("{:.0}°", self.from),
+            1 => format!("{:.2}s", self.leg),
+            2 => format!("{:.2}", self.damp),
+            3 => format!("{:.2}s", self.fade),
+            _ => format!("{:.2}s", self.last),
+        }
+    }
+
+    /// Move row `i` by `d` presses, keeping the fade inside the swing: the last
+    /// overshoot is taken out before the move ends, so the two never cross.
+    fn step(&mut self, i: u8, d: i8) {
+        let (lo, hi) = TUNE_LIMITS[i as usize];
+        let v = (self.get(i) + TUNE_STEPS[i as usize] * d as f32).clamp(lo, hi);
+        match i {
+            0 => self.from = v,
+            1 => self.leg = v,
+            2 => self.damp = v,
+            3 => self.fade = v.min(self.last - 0.05),
+            4 => self.last = v.max(self.fade + 0.10),
+            _ => {}
+        }
+    }
+
+    /// The numbers a tuning run wrote, if the save folder holds any.
+    fn load() -> Option<Sway> {
+        let text = std::fs::read_to_string(store::dir().join("sway.txt")).ok()?;
+        let mut sway = Sway::default();
+        for line in text.lines() {
+            let mut parts = line.split_whitespace();
+            let (Some(key), Some(value)) = (parts.next(), parts.next()) else { continue };
+            let Ok(value) = value.parse::<f32>() else { continue };
+            match key {
+                "from" => sway.from = value.clamp(TUNE_LIMITS[0].0, TUNE_LIMITS[0].1),
+                "leg" => sway.leg = value.clamp(TUNE_LIMITS[1].0, TUNE_LIMITS[1].1),
+                "damp" => sway.damp = value.clamp(TUNE_LIMITS[2].0, TUNE_LIMITS[2].1),
+                "fade" => sway.fade = value.clamp(TUNE_LIMITS[3].0, TUNE_LIMITS[3].1),
+                "last" => sway.last = value.clamp(TUNE_LIMITS[4].0, TUNE_LIMITS[4].1),
+                _ => {}
+            }
+        }
+        Some(sway)
+    }
+
+    /// Writes the numbers where the next run reads them, and prints the source
+    /// lines for the built-in ones, so a tuning run can be carried into the app.
+    fn save(&self) -> std::io::Result<std::path::PathBuf> {
+        let dir = store::dir();
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("sway.txt");
+        std::fs::write(
+            &path,
+            format!(
+                "from {}\nleg {}\ndamp {}\nfade {}\nlast {}\n",
+                self.from, self.leg, self.damp, self.fade, self.last
+            ),
+        )?;
+        eprintln!(
+            "const SWAY_FROM: f32 = {};\nconst SWAY_LEG: f32 = {};\nconst SWAY_DAMP: f32 = {};\nconst SWAY_FADE: f32 = {};\nconst SWAY_LAST: f32 = {};",
+            self.from, self.leg, self.damp, self.fade, self.last
+        );
+        Ok(path)
+    }
+}
 
 /// Where the labels sit, from the mocks' ink boxes.
 const TITLE_X: f32 = 62.0;
@@ -1260,6 +1658,26 @@ const WEEK_LABEL_SIZE: f32 = 40.0;
 /// way; this one is laid on a picture loaded from a file, so its corners go the
 /// way the file's own rows do. Call it inside [`Painter::turned_batch`]: the
 /// columns are drawn premultiplied, as that batch expects.
+/// The fruit's lean `t` seconds after the page came home: a spring let go from
+/// [`SWAY_FROM`], damping as it swings. It passes square a quarter of a period
+/// in, overshoots the other way, swings back a third as far, and keeps halving
+/// until it hangs still — no corners in the speed, the way a real weight on a
+/// spring settles.
+fn sway_angle(t: f32, s: &Sway) -> f32 {
+    let t = t.max(0.0);
+    let rate = std::f32::consts::FRAC_PI_2 / s.leg.max(0.01);
+    // The spring's last overshoot, taken out of it over the fade so the move ends
+    // square instead of trembling on the spot.
+    let left = ((s.last - t) / (s.last - s.fade).max(0.01)).clamp(0.0, 1.0);
+    let fade = left * left * (3.0 - 2.0 * left);
+    let angle = s.from * (-s.damp * t).exp() * (rate * t).cos() * fade;
+    if angle.abs() < SWAY_STILL {
+        0.0
+    } else {
+        angle.to_radians()
+    }
+}
+
 fn turned(p: &Painter, tex: ffi::Texture2D, cx: f32, cy: f32, w: f32, h: f32, squeeze: f32, far: f32) {
     let a = p.opacity.clamp(0.0, 1.0);
     if tex.id == 0 || w <= 0.0 || h <= 0.0 || a <= 0.0 {
@@ -1272,9 +1690,14 @@ fn turned(p: &Painter, tex: ffi::Texture2D, cx: f32, cy: f32, w: f32, h: f32, sq
     // edge that turns away stands shorter and the one coming round taller.
     let side = |u: f32| (u - 0.5) * 2.0;
     let taper = |u: f32| (1.0 - TURN_PERSPECTIVE * far * side(u)).clamp(0.86, 1.14);
+    // The light stands to one side of the page, so a face turned that way takes
+    // more of it and the other way less: the whole picture lifts or falls with
+    // the way the turn goes, which is what tells a left turn from a right one on
+    // a fruit that is the same shape either way.
+    let glow = (1.0 + TURN_LIGHT * far).clamp(0.68, 1.24);
     let lit = |u: f32| {
         let shade = (1.0 - TURN_SHADE * far * side(u)).clamp(0.62, 1.08);
-        (t as f32 * shade).round() as u8
+        (t as f32 * shade * glow).round().min(255.0) as u8
     };
     unsafe {
         ffi::rlCheckRenderBatchLimit(4 * strips);
@@ -1359,17 +1782,27 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
         p.texture(tex, arx, ary, arw, arh, rgb(0xffffff));
     }
 
+    // The ring the page owes the action after it brought the focus home.
+    if face.home_ring {
+        let (bx, by) = at(ACTION_X, capsule_top(2));
+        let (bw, bh) = (ACTION_W * s, ACTION_H * s);
+        p.focus_ring(bx, by, bw, bh, bh / 2.0, 0.0);
+    }
+
     let (cx, cy) = at(HUB_X, HUB_Y);
     // The turn stands on the fruit's own middle and keeps going the way it was
     // pressed: a quarter turn shows it edge on, half the back, three quarters
     // edge on again, the whole of it the front once more. Nothing is folded
     // back on itself, so pressing left keeps turning left.
-    let (sin, cos) = face.flip.sin_cos();
+    // The wobble the page comes home with rides on the same axis as the turn: it
+    // is a few degrees off square on the way in, and the fruit is drawn as if the
+    // pad had been pressed that far.
+    let (sin, cos) = (face.flip + face.tilt).sin_cos();
     let front = cos >= 0.0;
     let narrow = cos.abs();
     // Which edge is turning away: the way the turn is going. At rest there is
-    // no edge away, as the face stands square to the player.
-    let far = face.turn_dir * sin.abs();
+    // no edge away, and the wobble alone says which side is off.
+    let far = sin;
     let across = |x: f32| cx + (x - cx) * narrow;
 
     if narrow > 0.01 {
@@ -1635,6 +2068,36 @@ fn right_clicked() -> bool {
 /// A settings row drawn the way the frame draws a choice row, but with its two
 /// arrows always on screen: the value sits between them, and a pointer can step
 /// it either way. It records where the arrows landed for the click.
+/// A tuning row: its name on the left, its number on the right and the slider
+/// between them, the knob standing where the number sits in its range. The page
+/// under the sheet is the tomato's own red, so the row brings its colours.
+fn draw_tune_row(p: &mut Painter, r: Rect, label: &str, value: &str, share: f32, s: &States) {
+    let radius = p.theme.shape.medium;
+    let block = r.grow(-3.0);
+    if s.focused {
+        p.rect(block.x, block.y, block.w, block.h, radius, TUNE_INK);
+        p.focus_ring(block.x, block.y, block.w, block.h, radius, s.pop);
+    } else {
+        let a = if s.hovered || s.pressed { 0.85 } else { 0.55 };
+        p.rect(block.x, block.y, block.w, block.h, radius, alpha(TUNE_BLOCK, a));
+    }
+    let ink = if s.focused { rgb(0xC53F31) } else { TUNE_INK };
+    let faint = if s.focused { rgb(0x962D24) } else { alpha(TUNE_INK, 0.55) };
+    let body = p.theme.text(Type::Body);
+    let cy = r.cy();
+    let left = r.x + 20.0;
+    p.text_mid(label, left, cy, body.size, body.weight, ink);
+    p.text_right(value, r.right() - 20.0, cy, body.size, Weight::Bold, ink);
+    let x0 = left + 96.0;
+    let x1 = r.right() - 20.0 - 96.0;
+    let w = (x1 - x0).max(24.0);
+    p.rect(x0, cy - 3.0, w, 6.0, 3.0, faint);
+    if share > 0.0 {
+        p.rect(x0, cy - 3.0, w * share, 6.0, 3.0, ink);
+    }
+    p.circle(x0 + w * share, cy, 8.0, ink);
+}
+
 fn draw_value_row(
     p: &mut Painter,
     r: Rect,
