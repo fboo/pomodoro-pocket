@@ -1337,6 +1337,12 @@ impl rayui::App for Pocket {
                 Button::L3,
             ]
             .map(|b| all.down(b));
+            // A stick counts as the arrow it is pushed to, as rayui reads one:
+            // past `STICK` on its own axis, which is what makes the fruit turn
+            // under the stick as it does under the d-pad.
+            let lx = all.axes[0];
+            held[0] |= lx < -STICK;
+            held[1] |= lx > STICK;
         }
         {
             // Two roads to the same button: the handheld's own pad, which
@@ -1870,6 +1876,7 @@ const FLIP_SPEED: f32 = 2.5;
 const ENTRANCE_HOLD: f64 = 1.0;
 /// How long an arrow is held before it repeats, and how often after that: the
 /// pad's own beat, so a held arrow turns the fruit as it always has.
+const STICK: f32 = 0.55;
 const KEY_REPEAT_DELAY: f32 = 0.38;
 const KEY_REPEAT_EVERY: f32 = 0.075;
 /// How long the page's own furniture takes to come in behind the greeting.
