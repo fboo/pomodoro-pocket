@@ -472,11 +472,15 @@ impl Pocket {
         field: Field,
         slot: Rc<Vec<String>>,
         u: f32,
+        extra: f32,
     ) -> Element<Msg> {
         let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
         let lang = self.lang;
-        custom(move |p, r, s| draw_value_row(p, r, &label, &value, &slot, &arrows, s))
-            .height(Size::Fixed(66.0 * u))
+        custom(move |p, r, s| {
+            let drawn = Rect::new(r.x, r.y, r.w, r.h + extra * u);
+            draw_value_row(p, drawn, &label, &value, &slot, &arrows, s)
+        })
+        .height(Size::Fixed((66.0 - extra) * u))
             .fill_width()
             .on_adjust(move |d| Msg::Adjust(field, d))
             .on_press(Msg::Step(field))
@@ -562,7 +566,6 @@ impl Pocket {
         field: Field,
         u: f32,
         right: bool,
-        height: f32,
     ) -> Element<Msg> {
         let lang = self.lang;
         let text = label.to_string();
@@ -570,7 +573,13 @@ impl Pocket {
             let c = p.colors();
             let d = p.theme.density;
             let radius = p.theme.shape.medium;
-            let area = Rect::new(r.x, r.y, r.w, 54.0 * u);
+            if std::env::var("PT_RECTS").is_ok() {
+                eprintln!("sw right={right} {r:?}");
+            }
+            // The right half's rectangle stands two pixels lower than the left
+            // one, so Up has a step back to it; what it draws stays on the line.
+            let top = r.y - if right { 2.0 * u } else { 0.0 };
+            let area = Rect::new(r.x, top, r.w, 54.0 * u);
             let mut block = area.grow(-7.0);
             // A pixel off the middle side, so the two highlights stand sixteen
             // apart and not fourteen.
@@ -620,7 +629,7 @@ impl Pocket {
             p.rect(track_x, cy - h / 2.0, w, h, h / 2.0, mix(off, c.primary, t));
             p.circle(track_x + h / 2.0 + (w - h) * t, cy, h / 2.0 - 4.0 * u, rgb(0xffffff));
         })
-        .height(Size::Fixed(height * u))
+        .height(Size::Fixed(54.0 * u))
         .width(Size::Fill(1.0))
         .on_press(Msg::Adjust(field, 1))
         .on_secondary(Msg::Defaults, lang.defaults())
@@ -644,22 +653,26 @@ impl Pocket {
         custom(move |p, r, s| {
             let c = p.colors();
             let d = p.theme.density;
-            // The right half's rectangle drops the two pixels that give Up a
-            // step back to the left button; the pill it draws stays on the
-            // line's own top.
+            // The right button's rectangle drops the two pixels that give Up a
+            // step back to the left one; the pill it draws stays on the line.
             let top = r.y - if right { 2.0 * u } else { 0.0 };
-            let area = Rect::new(r.x, top, r.w, 54.0 * u);
+            if std::env::var("PT_RECTS").is_ok() {
+                eprintln!("btn right={right} {r:?}");
+            }
+            let cy = top + 27.0 * u;
             let style = p.theme.text(Type::Label);
             let w = (p.measure(&text, style.size, style.weight) + d.padding * 2.0)
                 .max(d.control_height * 1.6)
-                .min((area.w - d.padding * 2.0).max(0.0));
+                .min((PAIR_W * u - d.padding * 2.0).max(0.0));
             let h = d.control_height;
+            // The pills hug the outside ends of the line, not the rectangles
+            // the pad walks on.
             let x = if right {
-                area.right() - d.padding - w
+                r.right() - d.padding - w
             } else {
-                area.x + d.padding
+                r.x - BTN_LEAD * u + d.padding
             };
-            let y = area.cy() - h / 2.0;
+            let y = cy - h / 2.0;
             let radius = h / 2.0;
             if s.focused {
                 p.focus_ring(x, y, w, h, radius, s.pop);
@@ -678,10 +691,10 @@ impl Pocket {
             }
             let shown = p.fit(&text, (w - h * 0.6).max(0.0), style.size, style.weight);
             let tw = p.measure(&shown, style.size, style.weight);
-            p.text_mid(&shown, x + (w - tw) / 2.0, area.cy(), style.size, style.weight, fg);
+            p.text_mid(&shown, x + (w - tw) / 2.0, cy, style.size, style.weight, fg);
         })
         .height(Size::Fixed(54.0 * u))
-        .width(Size::Fill(1.0))
+        .width(Size::Fixed(if right { BTN_RIGHT_W } else { BTN_LEFT_W } * u))
         .on_press(msg)
         .on_secondary(Msg::Defaults, lang.defaults())
         .on_tertiary(Msg::BackToTimer, lang.done())
@@ -707,6 +720,7 @@ impl Pocket {
                 Field::Focus,
                 slot.clone(),
                 u,
+                0.0,
             )
             .autofocus(),
             self.value_row(
@@ -715,6 +729,7 @@ impl Pocket {
                 Field::Short,
                 slot.clone(),
                 u,
+                0.0,
             ),
             self.value_row(
                 lang.long_len().to_string(),
@@ -722,6 +737,7 @@ impl Pocket {
                 Field::Long,
                 slot.clone(),
                 u,
+                0.0,
             ),
             self.value_row(
                 lang.rounds_row().to_string(),
@@ -729,7 +745,13 @@ impl Pocket {
                 Field::Rounds,
                 slot.clone(),
                 u,
+                // The rounds row's rectangle stops ten pixels short of the rule
+                // it draws, so Up out of the switches' line finds the chime
+                // half before it finds this row. The gap it leaves is put back
+                // below, so nothing moves on screen.
+                PAIR_CLEAR,
             ),
+            custom(|_, _, _| {}).height(Size::Fixed((PAIR_CLEAR - 4.0) * u)).fill_width(),
             // Both switches share the line the design draws: two half rows
             // sixteen apart, each of them a place of its own. The halves'
             // rectangles still touch, since the frame finds the pad's way by
@@ -739,8 +761,14 @@ impl Pocket {
             // stands a little clear of the buttons, so Down reaches the second
             // half before it reaches them.
             row([
-                self.switch_half(lang.chime_row(), self.chime_t, Field::Chime, u, false, 54.0),
-                self.switch_half(lang.flip_row(), self.flip_t, Field::Flip, u, true, 56.0),
+                self.switch_half(lang.chime_row(), self.chime_t, Field::Chime, u, false),
+                column([
+                    custom(|_, _, _| {})
+                        .width(Size::Fixed(1.0 * u))
+                        .height(Size::Fixed(2.0 * u)),
+                    self.switch_half(lang.flip_row(), self.flip_t, Field::Flip, u, true),
+                ])
+                .width(Size::Fill(1.0)),
             ])
             .gap(0.0)
             .align(Align::Start)
@@ -752,6 +780,9 @@ impl Pocket {
             // leaving the left button out of the pad's reach. Each pill hugs
             // the outside end of its half, and no rule is drawn under them.
             row([
+                custom(|_, _, _| {})
+                    .width(Size::Fixed(BTN_LEAD * u))
+                    .height(Size::Fixed(1.0 * u)),
                 self.button_half(lang.defaults(), false, Msg::Defaults, u, false),
                 column([
                     custom(|_, _, _| {})
@@ -759,7 +790,7 @@ impl Pocket {
                         .height(Size::Fixed(2.0 * u)),
                     self.button_half(lang.done(), true, Msg::BackToTimer, u, true),
                 ])
-                .width(Size::Fill(1.0)),
+                .width(Size::Fixed(BTN_RIGHT_W * u)),
             ])
             .gap(0.0)
             .align(Align::Start)
@@ -1466,6 +1497,16 @@ const HINT_TOP: f32 = 17.0;
 const HINT_INDENT: f32 = 31.0;
 
 /// The two lines under the fruit and over the icon: tomato red at half.
+/// The pad finds its way by rectangles alone, so each line of paired items is
+/// a staircase: the right item's middle sits a little right of the left one's,
+/// which is what lets Down walk across a line and on to the next, and Up come
+/// back the same way. The rectangles are invisible; the pills and the switches
+/// are drawn on the design's own line.
+const PAIR_W: f32 = 848.0;
+const PAIR_CLEAR: f32 = 10.0;
+const BTN_LEAD: f32 = 472.0;
+const BTN_LEFT_W: f32 = 244.0;
+const BTN_RIGHT_W: f32 = 132.0;
 const HINT_INK: Color = rgba(0xC53F31, 0x80);
 /// A dot of the set's tally no session has reached yet: the drawings' grey, at
 /// the half the lit dots are red at.
@@ -2455,6 +2496,9 @@ fn draw_value_row(
     let c = p.colors();
     let d = p.theme.density;
     let radius = p.theme.shape.medium;
+    if std::env::var("PT_RECTS").is_ok() {
+        eprintln!("rect {label} {r:?}");
+    }
     let block = r.grow(-7.0);
     if s.focused {
         p.rect(block.x, block.y, block.w, block.h, radius, c.surface_variant);
