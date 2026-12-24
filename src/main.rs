@@ -172,6 +172,9 @@ struct Pocket {
     /// holding one turns the fruit on the pad's own beat.
     key_held: [f32; 2],
     key_next: [f32; 2],
+    /// Which arrow is held now, left then right, in the order the page draws
+    /// the two chevrons beside the action: the held one goes a shade deeper.
+    turn: [bool; 2],
     /// Whether L3 was held a frame ago, so a press opens the sheet once.
     l3: bool,
     /// The face the timer last asked the fruit to show: true for the back, which
@@ -271,6 +274,7 @@ impl Pocket {
             keys: [false; 4],
             key_held: [0.0; 2],
             key_next: [0.0; 2],
+            turn: [false; 2],
             l3: false,
             status: Status::read(0),
             status_at: 0,
@@ -365,6 +369,7 @@ impl Pocket {
             skin: skin_of(self.night),
             action: lang.main_action(timer.running).to_string(),
             flip: self.flip,
+            turn: self.turn,
             tilt: self.tilt,
             reveal: self.reveal,
             home_ring: self.home_ring && !self.confirm_leave,
@@ -1363,6 +1368,7 @@ impl rayui::App for Pocket {
         // have while the bar no longer names them. The arrows keep the pad's
         // held repeats; the other two act once a press.
         let home = self.screen == Screen::Timer && !self.confirm_leave && !self.tuning;
+        self.turn = if home { [held[0], held[1]] } else { [false, false] };
         if home {
             if held[3] && !self.keys[3] {
                 self.update(Msg::OpenLengths, cx);
@@ -1633,6 +1639,13 @@ struct Skin {
     pill_ink: Color,
     /// The battery's low-charge tint.
     icon: Color,
+    /// The chevron beside the action, when its arrow is held: on the cream page
+    /// the drawing's own grey, deepened, reads as pressed; on the black page a
+    /// deeper grey would only vanish, so the pressed chevron is laid on until it
+    /// stands out instead.
+    chevron: Color,
+    /// How many times the held chevron is laid on, over the pair already drawn.
+    chevron_passes: u8,
 }
 
 /// The day: a cream page around a red fruit, red lettering.
@@ -1649,6 +1662,8 @@ const DAY: Skin = Skin {
     pill: rgb(0xC53F32),
     pill_ink: rgb(0xFEF4DB),
     icon: rgb(0xFAB0A7),
+    chevron: rgb(0x8A8A8A),
+    chevron_passes: 1,
 };
 /// The capsules' rims and outlined lettering: the red at two strengths — the
 /// ring a 2 px line at 30%, the words inside at 50%.
@@ -1712,6 +1727,8 @@ const NIGHT: Skin = Skin {
     pill: rgb(0xC53F32),
     pill_ink: rgb(0xFEF4DB),
     icon: rgb(0xFAB0A7),
+    chevron: rgb(0xFFFFFF),
+    chevron_passes: 3,
 };
 
 /// The skin the timer wears.
@@ -1822,6 +1839,8 @@ struct Face {
     flip: f32,
     /// Which way it is going, −1 left, 1 right, 0 standing still: the side that
     /// turns away follows it.
+    /// Which chevron beside the action is held, left then right.
+    turn: [bool; 2],
     /// How far the whole clock leans off upright this frame, in radians.
     tilt: f32,
     /// How far the page's furniture has come in, 0 to 1.
@@ -2340,6 +2359,19 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     let key = Key::new(&ARROWS, arw, arh, p.scale * p.dpi, 0.0, 0, Fit::Fill);
     if let Some(tex) = p.images.get(&key) {
         p.texture(tex, arx, ary, arw, arh, rgb(0xffffff));
+        // The chevron on the side being pressed goes a shade deeper, so the pad
+        // says which way the turn goes before the fruit starts on it. It is one
+        // cut with the other, so each half is drawn again through a clip.
+        for (i, held) in face.turn.iter().enumerate() {
+            if !held {
+                continue;
+            }
+            p.push_clip(Rect::new(arx + arw * 0.5 * i as f32, ary, arw * 0.5, arh));
+            for _ in 0..skin.chevron_passes {
+                p.texture(tex, arx, ary, arw, arh, skin.chevron);
+            }
+            p.pop_clip();
+        }
     }
 
     // The ring the page owes the action after it brought the focus home.
