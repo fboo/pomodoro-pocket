@@ -102,6 +102,13 @@ struct Pocket {
     /// radians, half a turn for each press of left or right.
     flip: f32,
     flip_to: f32,
+    /// Whether the greeting turn is still to be played: the first page stands
+    /// with the fruit's back to the player, holds it, then turns it round.
+    greet: bool,
+    /// When that hold ends. It is counted from the first frame the page draws,
+    /// not from the start of the process, so the player sees the back even when
+    /// the window takes a moment to come up.
+    flip_at: Option<f64>,
     /// Which of the capsules drew the focus last: 0–3 for the four beside the
     /// action, 4 the light switch, −1 for anything else — the action, a key that
     /// has just landed, a page that is not the timer. The page's painters write
@@ -117,6 +124,14 @@ struct Pocket {
     sway: Option<f64>,
     /// The lean the fruit stands at this frame, in radians, from the sway.
     tilt: f32,
+    /// How far the page's own furniture — the countdown, the words, the
+    /// capsules, the hint bar — has come in from the greeting: 0 while the fruit
+    /// turns on the bare page, 1 once the page is whole.
+    reveal: f32,
+    /// Whether the greeting still has the page to itself.
+    intro: bool,
+    /// When the page's furniture began to come in.
+    reveal_at: Option<f64>,
     /// Frames still to draw after the page was rebuilt under the player's feet.
     settle: u8,
     /// The page has just brought the focus home and the framework's ring does not
@@ -197,11 +212,16 @@ impl Pocket {
             last_now: 0.0,
             last_day_check: 0.0,
             flip: if entrance { std::f32::consts::PI } else { 0.0 },
-            flip_to: if entrance { std::f32::consts::TAU } else { 0.0 },
+            flip_to: if entrance { std::f32::consts::PI } else { 0.0 },
+            greet: entrance,
+            flip_at: None,
             spot: Rc::new(Cell::new(-1)),
             parked: None,
             sway: None,
             tilt: 0.0,
+            reveal: if entrance { 0.0 } else { 1.0 },
+            intro: entrance,
+            reveal_at: None,
             settle: 0,
             home_ring: false,
             tune,
@@ -302,6 +322,7 @@ impl Pocket {
             action: lang.main_action(timer.running).to_string(),
             flip: self.flip,
             tilt: self.tilt,
+            reveal: self.reveal,
             home_ring: self.home_ring && !self.confirm_leave,
         };
         let spot = self.spot.clone();
@@ -321,6 +342,7 @@ impl Pocket {
         // carries it; Y opens the settings from anywhere.
         let lights = lang.lights();
         let ink = skin_of(self.night).ink;
+        let reveal = self.reveal;
         let capsule = |rest: &'static ImageSource,
                        lit: &'static ImageSource,
                        name: &str,
@@ -332,7 +354,10 @@ impl Pocket {
                 if s.focused {
                     spot.set(place);
                 }
-                draw_capsule(p, r, s, rest, lit, &name, ink)
+                let keep = p.opacity;
+                p.opacity = keep * reveal;
+                draw_capsule(p, r, s, rest, lit, &name, ink);
+                p.opacity = keep;
             })
                 .width(Size::Fixed(CAPSULE_W * u))
                 .height(Size::Fixed(CAPSULE_H * u))
@@ -349,7 +374,10 @@ impl Pocket {
             if s.focused {
                 spot_switch.set(4);
             }
-            draw_icon(p, r, s, switch_art, switch_lit)
+            let keep = p.opacity;
+            p.opacity = keep * reveal;
+            draw_icon(p, r, s, switch_art, switch_lit);
+            p.opacity = keep;
         })
             .width(Size::Fixed(SWITCH_W * u))
             .height(Size::Fixed(SWITCH_H * u))
@@ -686,6 +714,29 @@ impl rayui::App for Pocket {
         colors.primary_bright = rgb(0xFFFFFF);
         colors.on_primary = if self.confirm_leave { rgb(0xC53F31) } else { skin.pill_ink };
         colors.success = skin.ink;
+        // The framework draws the hint bar, the focus ring and the capsules' own
+        // lettering in these colours: the greeting takes their alpha with it, so
+        // the page comes in as one piece.
+        if self.reveal < 1.0 {
+            // `mix(outline, background_bottom, 0.2)` keeps the background's
+            // opaque alpha, so the hint bar's hairline survives any fade of the
+            // outline: while the greeting runs it is given the page's own colour
+            // and reads as nothing.
+            colors.outline = skin.page;
+            for c in [
+                &mut colors.surface,
+                &mut colors.surface_variant,
+                &mut colors.outline,
+                &mut colors.on_surface,
+                &mut colors.on_surface_variant,
+                &mut colors.faint,
+                &mut colors.primary,
+                &mut colors.primary_bright,
+                &mut colors.on_primary,
+            ] {
+                *c = alpha(*c, self.reveal);
+            }
+        }
         let mut theme = Theme::with_colors(colors);
         // The capsules' lettering, as the mocks set it.
         theme.typography.label =
@@ -956,6 +1007,18 @@ impl rayui::App for Pocket {
             }
             self.l3 = down;
         }
+        // The greeting holds the back for a moment, then sends the fruit round.
+        // The hold keeps asking for frames, so the turn starts on its beat
+        // instead of on the loop's next waking.
+        if self.greet {
+            let at = *self.flip_at.get_or_insert(cx.now + ENTRANCE_HOLD);
+            if cx.now >= at {
+                self.greet = false;
+                self.flip_at = None;
+                self.flip_to = std::f32::consts::TAU;
+            }
+            changed = true;
+        }
         // The fruit eases towards the turn it was sent on, a share of what is
         // left each second, and settles exactly on it.
         // The loop can idle for as long as the pad is still, so a frame's step
@@ -970,6 +1033,26 @@ impl rayui::App for Pocket {
             } else {
                 self.flip + moved
             };
+            changed = true;
+        }
+        // The page's own furniture stays away while the greeting turns the fruit:
+        // it comes in over the second half of that turn, so the player watches the
+        // fruit turn into the page rather than a page with a turning fruit on it.
+        if self.intro && !self.greet {
+            // The turn passes the half way mark, and the page comes in after it
+            // over a beat of its own: the fruit's own easing never quite lands, so
+            // the fade keeps its time rather than waiting on the last degrees.
+            let left = (self.flip_to - self.flip).abs() / std::f32::consts::PI;
+            let at = *self.reveal_at.get_or_insert_with(|| cx.now);
+            if left > 0.5 {
+                self.reveal_at = None;
+            } else {
+                let done = (((cx.now - at) as f32) / REVEAL_TIME).clamp(0.0, 1.0);
+                self.reveal = (done * done * (3.0 - 2.0 * done)).max(self.reveal);
+            }
+            if self.reveal >= 1.0 {
+                self.intro = false;
+            }
             changed = true;
         }
         // Coming home from another screen the fruit straightens itself: a lean,
@@ -1298,6 +1381,8 @@ struct Face {
     /// turns away follows it.
     /// How far the whole clock leans off upright this frame, in radians.
     tilt: f32,
+    /// How far the page's furniture has come in, 0 to 1.
+    reveal: f32,
     /// Ring the action here: the page came home and the framework's own ring did
     /// not come back with it.
     home_ring: bool,
@@ -1341,6 +1426,10 @@ const ARROWS_H: f32 = 100.0;
 /// Half a turn per press, and the pace the turn takes: the fraction of what is
 /// left that each second covers, so it eases out as it arrives.
 const FLIP_SPEED: f32 = 2.5;
+/// How long the first page holds the fruit's back before it turns it round.
+const ENTRANCE_HOLD: f64 = 1.0;
+/// How long the page's own furniture takes to come in behind the greeting.
+const REVEAL_TIME: f32 = 0.45;
 /// How much taller the near side of the turn stands than the far one, as a
 /// share of the picture's height: the keystone the way round reads from.
 const TURN_PERSPECTIVE: f32 = 0.12;
@@ -1759,6 +1848,10 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     let ox = (screen_w - 1024.0 * s) / 2.0;
     let at = |x: f32, y: f32| (ox + x * s, y * s);
     let skin = &face.skin;
+    // The greeting leaves the page bare: the page, the fruit and its shadow are
+    // drawn whole, and everything else comes in on `face.reveal`.
+    let whole = p.opacity;
+    let shown = whole * face.reveal;
 
     // The page: one flat colour, the drawings' cream by day and black by night,
     // with the fruit laid on it as its own layer so the turn can carry it off.
@@ -1774,6 +1867,7 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
         p.texture(tex, shx, shy, shw, shh, rgb(0xffffff));
     }
 
+    p.opacity = shown;
     // The pair of chevrons the action sits between.
     let (arx, ary) = at(ARROWS_X, ARROWS_Y);
     let (arw, arh) = (ARROWS_W * s, ARROWS_H * s);
@@ -1788,6 +1882,7 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
         let (bw, bh) = (ACTION_W * s, ACTION_H * s);
         p.focus_ring(bx, by, bw, bh, bh / 2.0, 0.0);
     }
+    p.opacity = whole;
 
     let (cx, cy) = at(HUB_X, HUB_Y);
     // The turn stands on the fruit's own middle and keeps going the way it was
@@ -1864,6 +1959,8 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
         p.opacity = before;
     }
 
+    p.opacity = shown;
+
     // The page's words on the left: the title — held back for now, the drawings
     // of this round leaving the corner empty — the phase's icon and word, the
     // set's place over them, and the countdown under them.
@@ -1939,7 +2036,9 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     // capsules beside it draw themselves, so their focus can turn them red.
     let (bx, by) = at(ACTION_X, capsule_top(2));
     let (bw, bh) = (ACTION_W * s, ACTION_H * s);
-    stadium(p, bx, by, bw, bh, skin.pill);
+    // One rounded shape, faded on its own colour: a rect and two discs stacked
+    // would show their overlaps while they are see-through.
+    p.rect(bx, by, bw, bh, bh / 2.0, rgba_ink(skin.pill, (255.0 * face.reveal).round().clamp(0.0, 255.0) as u8));
     let size = label_fit(p, &face.action, bw, s);
     p.text_center(&face.action, bx + bw / 2.0, by + bh / 2.0, size, Weight::Regular, skin.pill_ink);
 
@@ -1947,11 +2046,15 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     // back on it, right-aligned as the mocks have them.
     let (hour_right, hour_cy) = at(HOUR_RIGHT, HOUR_CY);
     let hour = face.status.time_text();
-    let hour_w = glyphs::draw_right(p, &hour, hour_right, hour_cy, HOUR_SIZE * s, HOUR_SPACING, skin.header);
+    // These take their colour as an argument and never read the painter's
+    // opacity, so the greeting carries it on the ink itself.
+    let lit = (255.0 * face.reveal).round().clamp(0.0, 255.0) as u8;
+    let header = rgba_ink(skin.header, lit);
+    let hour_w = glyphs::draw_right(p, &hour, hour_right, hour_cy, HOUR_SIZE * s, HOUR_SPACING, header);
     if let Some(battery) = &face.status.battery {
         let height = 16.0 * s;
         let right = hour_right - hour_w - 16.0 * s;
-        let tint = if battery.charging || battery.percent > 15 { skin.header } else { skin.icon };
+        let tint = rgba_ink(if battery.charging || battery.percent > 15 { skin.header } else { skin.icon }, lit);
         rayui::icons::battery(
             p,
             right - height * 2.0,
@@ -1959,10 +2062,12 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
             height,
             battery.percent,
             battery.charging,
-            skin.header,
+            header,
             tint,
         );
     }
+
+    p.opacity = whole;
 }
 
 /// One of the capsules beside the action, drawn by its own element so the focus
@@ -2012,13 +2117,6 @@ fn draw_icon(
 
 /// A capsule: straight sides between two true semicircles. A rounded rect leans
 /// on coarse corner tessellation and reads as a lozenge at this radius.
-fn stadium(p: &Painter, x: f32, y: f32, w: f32, h: f32, c: Color) {
-    let r = h / 2.0;
-    p.rect(x + r, y, (w - 2.0 * r).max(0.0), h, 0.0, c);
-    p.circle(x + r, y + r, r, c);
-    p.circle(x + w - r, y + r, r, c);
-}
-
 fn label_fit(p: &mut Painter, label: &str, capsule_w: f32, s: f32) -> f32 {
     let want = BUTTON_TEXT * s;
     let room = capsule_w - 22.0 * s;
