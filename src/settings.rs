@@ -27,11 +27,20 @@ pub struct Settings {
     pub rounds: u8,
     /// Whether the timer chimes when a phase ends.
     pub chime: bool,
+    /// Whether the fruit turns its back to the player while a break runs.
+    pub flip_break: bool,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { focus_min: 25, short_min: 5, long_min: 15, rounds: 4, chime: true }
+        Settings {
+            focus_min: 25,
+            short_min: 5,
+            long_min: 15,
+            rounds: 4,
+            chime: true,
+            flip_break: false,
+        }
     }
 }
 
@@ -80,6 +89,7 @@ impl Settings {
                 self.rounds = (self.rounds as i16 + if up { 1 } else { -1 }).clamp(ROUNDS_RANGE.0 as i16, ROUNDS_RANGE.1 as i16) as u8;
             }
             Field::Chime => self.chime = !self.chime,
+            Field::Flip => self.flip_break = !self.flip_break,
         }
         *self != before
     }
@@ -97,6 +107,7 @@ pub enum Field {
     Long,
     Rounds,
     Chime,
+    Flip,
 }
 
 #[cfg(test)]
@@ -129,13 +140,21 @@ mod tests {
 
     #[test]
     fn a_hand_edited_save_is_brought_back_into_range() {
-        let s = Settings { focus_min: 0, short_min: 99, long_min: 3, rounds: 0, chime: false }
-            .clamped();
+        let s = Settings {
+            focus_min: 0,
+            short_min: 99,
+            long_min: 3,
+            rounds: 0,
+            chime: false,
+            flip_break: true,
+        }
+        .clamped();
         assert_eq!(s.focus_min, FOCUS_RANGE.0);
         assert_eq!(s.short_min, SHORT_RANGE.1);
         assert_eq!(s.long_min, LONG_RANGE.0);
         assert_eq!(s.rounds, ROUNDS_RANGE.0);
         assert!(!s.chime);
+        assert!(s.flip_break, "a switch with no range keeps its value");
     }
 
     #[test]
@@ -143,5 +162,13 @@ mod tests {
         let mut s = Settings::default();
         assert!(s.adjust(Field::Chime, 1));
         assert!(!s.chime);
+    }
+
+    #[test]
+    fn the_break_flip_flips() {
+        let mut s = Settings::default();
+        assert!(!s.flip_break, "the fruit stays the right way round by default");
+        assert!(s.adjust(Field::Flip, 1));
+        assert!(s.flip_break);
     }
 }

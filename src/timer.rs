@@ -336,7 +336,14 @@ mod tests {
 
     #[test]
     fn chosen_lengths_drive_every_phase() {
-        let settings = Settings { focus_min: 50, short_min: 10, long_min: 30, rounds: 2, chime: false };
+        let settings = Settings {
+            focus_min: 50,
+            short_min: 10,
+            long_min: 30,
+            rounds: 2,
+            chime: false,
+            flip_break: false,
+        };
         let mut timer = Timer::new(0, settings);
         assert_eq!(timer.clock(), "50:00");
         timer.toggle();
