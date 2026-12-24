@@ -98,6 +98,11 @@ struct Pocket {
     /// a return is a page the frame has not seen and the focus starts afresh on
     /// the action instead of the capsule that opened the screen left behind.
     visits: u64,
+    /// Where the pad stood the last time the settings sheet was left, as the
+    /// row that held it: entering the sheet puts the focus back there. The rows
+    /// write it whenever one of them draws with the focus, so leaving needs no
+    /// extra word from the frame.
+    settings_focus: Rc<Cell<usize>>,
     /// The turn of the fruit: how far it has gone and where it is going, in
     /// radians, half a turn for each press of left or right.
     flip: f32,
@@ -262,6 +267,7 @@ impl Pocket {
             told: 3,
             break_started: None,
             visits: 0,
+            settings_focus: Rc::new(Cell::new(0)),
             arrows: [
                 Rc::new(Cell::new((0.0, 0.0))),
                 Rc::new(Cell::new((0.0, 0.0))),
@@ -452,6 +458,19 @@ impl Pocket {
     }
 
     /// The index of a settings row's arrow record.
+    /// The place each row holds in the sheet, in the order the pad walks it:
+    /// the four numbers, the two switches, then the two buttons.
+    fn focus_index(field: Field) -> usize {
+        match field {
+            Field::Focus => 0,
+            Field::Short => 1,
+            Field::Long => 2,
+            Field::Rounds => 3,
+            Field::Chime => 4,
+            Field::Flip => 5,
+        }
+    }
+
     fn arrows_of(field: Field) -> Option<usize> {
         match field {
             Field::Focus => Some(0),
@@ -476,7 +495,12 @@ impl Pocket {
     ) -> Element<Msg> {
         let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
         let lang = self.lang;
+        let mark = self.settings_focus.clone();
+        let idx = Self::focus_index(field);
         custom(move |p, r, s| {
+            if s.focused {
+                mark.set(idx);
+            }
             let drawn = Rect::new(r.x, r.y, r.w, r.h + extra * u);
             draw_value_row(p, drawn, &label, &value, &slot, &arrows, s)
         })
@@ -569,13 +593,15 @@ impl Pocket {
     ) -> Element<Msg> {
         let lang = self.lang;
         let text = label.to_string();
+        let mark = self.settings_focus.clone();
+        let idx = Self::focus_index(field);
         custom(move |p, r, s| {
+            if s.focused {
+                mark.set(idx);
+            }
             let c = p.colors();
             let d = p.theme.density;
             let radius = p.theme.shape.medium;
-            if std::env::var("PT_RECTS").is_ok() {
-                eprintln!("sw right={right} {r:?}");
-            }
             // The right half's rectangle stands two pixels lower than the left
             // one, so Up has a step back to it; what it draws stays on the line.
             let top = r.y - if right { 2.0 * u } else { 0.0 };
@@ -647,18 +673,20 @@ impl Pocket {
         msg: Msg,
         u: f32,
         right: bool,
+        idx: usize,
     ) -> Element<Msg> {
         let lang = self.lang;
         let text = label.to_string();
+        let mark = self.settings_focus.clone();
         custom(move |p, r, s| {
+            if s.focused {
+                mark.set(idx);
+            }
             let c = p.colors();
             let d = p.theme.density;
             // The right button's rectangle drops the two pixels that give Up a
             // step back to the left one; the pill it draws stays on the line.
             let top = r.y - if right { 2.0 * u } else { 0.0 };
-            if std::env::var("PT_RECTS").is_ok() {
-                eprintln!("btn right={right} {r:?}");
-            }
             let cy = top + 27.0 * u;
             let style = p.theme.text(Type::Label);
             let w = (p.measure(&text, style.size, style.weight) + d.padding * 2.0)
@@ -713,43 +741,59 @@ impl Pocket {
             lang.minutes(settings::LONG_RANGE.1),
             lang.sessions(settings::ROUNDS_RANGE.1),
         ]);
+        let want = self.settings_focus.get();
         let rows = column([
-            self.value_row(
-                lang.focus_len().to_string(),
-                lang.minutes(s.focus_min),
-                Field::Focus,
-                slot.clone(),
-                u,
-                0.0,
-            )
-            .autofocus(),
-            self.value_row(
-                lang.short_len().to_string(),
-                lang.minutes(s.short_min),
-                Field::Short,
-                slot.clone(),
-                u,
-                0.0,
+            focus_if(
+                self.value_row(
+                    lang.focus_len().to_string(),
+                    lang.minutes(s.focus_min),
+                    Field::Focus,
+                    slot.clone(),
+                    u,
+                    0.0,
+                ),
+                0,
+                want,
             ),
-            self.value_row(
-                lang.long_len().to_string(),
-                lang.minutes(s.long_min),
-                Field::Long,
-                slot.clone(),
-                u,
-                0.0,
+            focus_if(
+                self.value_row(
+                    lang.short_len().to_string(),
+                    lang.minutes(s.short_min),
+                    Field::Short,
+                    slot.clone(),
+                    u,
+                    0.0,
+                ),
+                1,
+                want,
             ),
-            self.value_row(
-                lang.rounds_row().to_string(),
-                lang.sessions(s.rounds),
-                Field::Rounds,
-                slot.clone(),
-                u,
-                // The rounds row's rectangle stops ten pixels short of the rule
-                // it draws, so Up out of the switches' line finds the chime
-                // half before it finds this row. The gap it leaves is put back
-                // below, so nothing moves on screen.
-                PAIR_CLEAR,
+            focus_if(
+                self.value_row(
+                    lang.long_len().to_string(),
+                    lang.minutes(s.long_min),
+                    Field::Long,
+                    slot.clone(),
+                    u,
+                    0.0,
+                ),
+                2,
+                want,
+            ),
+            focus_if(
+                self.value_row(
+                    lang.rounds_row().to_string(),
+                    lang.sessions(s.rounds),
+                    Field::Rounds,
+                    slot.clone(),
+                    u,
+                    // The rounds row's rectangle stops ten pixels short of the
+                    // rule it draws, so Up out of the switches' line finds the
+                    // chime half before it finds this row. The gap it leaves is
+                    // put back below, so nothing moves on screen.
+                    PAIR_CLEAR,
+                ),
+                3,
+                want,
             ),
             custom(|_, _, _| {}).height(Size::Fixed((PAIR_CLEAR - 4.0) * u)).fill_width(),
             // Both switches share the line the design draws: two half rows
@@ -761,12 +805,20 @@ impl Pocket {
             // stands a little clear of the buttons, so Down reaches the second
             // half before it reaches them.
             row([
-                self.switch_half(lang.chime_row(), self.chime_t, Field::Chime, u, false),
+                focus_if(
+                    self.switch_half(lang.chime_row(), self.chime_t, Field::Chime, u, false),
+                    4,
+                    want,
+                ),
                 column([
                     custom(|_, _, _| {})
                         .width(Size::Fixed(1.0 * u))
                         .height(Size::Fixed(2.0 * u)),
-                    self.switch_half(lang.flip_row(), self.flip_t, Field::Flip, u, true),
+                    focus_if(
+                        self.switch_half(lang.flip_row(), self.flip_t, Field::Flip, u, true),
+                        5,
+                        want,
+                    ),
                 ])
                 .width(Size::Fill(1.0)),
             ])
@@ -783,12 +835,20 @@ impl Pocket {
                 custom(|_, _, _| {})
                     .width(Size::Fixed(BTN_LEAD * u))
                     .height(Size::Fixed(1.0 * u)),
-                self.button_half(lang.defaults(), false, Msg::Defaults, u, false),
+                focus_if(
+                    self.button_half(lang.defaults(), false, Msg::Defaults, u, false, 6),
+                    6,
+                    want,
+                ),
                 column([
                     custom(|_, _, _| {})
                         .width(Size::Fixed(1.0 * u))
                         .height(Size::Fixed(2.0 * u)),
-                    self.button_half(lang.done(), true, Msg::BackToTimer, u, true),
+                    focus_if(
+                        self.button_half(lang.done(), true, Msg::BackToTimer, u, true, 7),
+                        7,
+                        want,
+                    ),
                 ])
                 .width(Size::Fixed(BTN_RIGHT_W * u)),
             ])
@@ -1172,7 +1232,7 @@ impl rayui::App for Pocket {
                 }
             }
             Msg::Defaults => {
-                let settings = Settings { chime: self.timer.settings.chime, ..Settings::default() };
+                let settings = Settings::default();
                 self.timer.set_settings(settings);
             }
         }
@@ -2484,6 +2544,16 @@ fn draw_tune_row(p: &mut Painter, r: Rect, label: &str, value: &str, share: f32,
     p.circle(x0 + w * share, cy, 8.0, ink);
 }
 
+/// Hands the page's first focus to the row the sheet was left on, and to no
+/// other: only one row ever asks for it.
+fn focus_if(el: Element<Msg>, idx: usize, want: usize) -> Element<Msg> {
+    if idx == want {
+        el.autofocus()
+    } else {
+        el
+    }
+}
+
 fn draw_value_row(
     p: &mut Painter,
     r: Rect,
@@ -2496,9 +2566,6 @@ fn draw_value_row(
     let c = p.colors();
     let d = p.theme.density;
     let radius = p.theme.shape.medium;
-    if std::env::var("PT_RECTS").is_ok() {
-        eprintln!("rect {label} {r:?}");
-    }
     let block = r.grow(-7.0);
     if s.focused {
         p.rect(block.x, block.y, block.w, block.h, radius, c.surface_variant);
