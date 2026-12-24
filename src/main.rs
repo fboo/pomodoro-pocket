@@ -172,6 +172,10 @@ struct Pocket {
     /// holding one turns the fruit on the pad's own beat.
     key_held: [f32; 2],
     key_next: [f32; 2],
+    /// When Y opened the sheet off the pad, if it has not come up since: the
+    /// page the press opens reads the same press as its own done key, which
+    /// would shut the sheet again on the spot.
+    sheet_key: Option<f64>,
     /// Which arrow is held now, left then right, in the order the page draws
     /// the two chevrons beside the action: the held one goes a shade deeper.
     turn: [bool; 2],
@@ -274,6 +278,7 @@ impl Pocket {
             keys: [false; 4],
             key_held: [0.0; 2],
             key_next: [0.0; 2],
+            sheet_key: None,
             turn: [false; 2],
             l3: false,
             status: Status::read(0),
@@ -1256,10 +1261,18 @@ impl rayui::App for Pocket {
             // further press carries on the same way instead of turning back.
             Msg::Flip(dir) => self.flip_to += std::f32::consts::PI * dir as f32,
             Msg::BackToTimer => {
-                self.confirm_leave = false;
-                self.screen = Screen::Timer;
-                self.visits += 1;
-                self.sway = Some(cx.now);
+                // Y opens the sheet off the pad, so the page the press opens
+                // reads the very same press as its own done key: the sheet would
+                // shut again before it was drawn. That one press opens and does
+                // nothing else; a later press is the done key as it reads.
+                if self.sheet_key.is_some_and(|at| cx.now - at < 0.15) {
+                    self.sheet_key = None;
+                } else {
+                    self.confirm_leave = false;
+                    self.screen = Screen::Timer;
+                    self.visits += 1;
+                    self.sway = Some(cx.now);
+                }
             }
             Msg::Adjust(field, dir) => {
                 let mut settings = self.timer.settings;
@@ -1371,6 +1384,7 @@ impl rayui::App for Pocket {
         self.turn = if home { [held[0], held[1]] } else { [false, false] };
         if home {
             if held[3] && !self.keys[3] {
+                self.sheet_key = Some(cx.now);
                 self.update(Msg::OpenLengths, cx);
             }
             if held[2] && !self.keys[2] {
@@ -1395,6 +1409,10 @@ impl rayui::App for Pocket {
             }
         } else {
             self.key_held = [0.0; 2];
+        }
+        // The press is over: from here Y is the done key on the sheet it opened.
+        if !held[3] {
+            self.sheet_key = None;
         }
         self.keys = [held[0], held[1], held[2], held[3]];
         // The greeting holds the back for a moment, then sends the fruit round.
