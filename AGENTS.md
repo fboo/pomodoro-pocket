@@ -23,6 +23,11 @@ packaging, assets, or `gizlet.toml`.
 
 ## Gizlet rules
 
+- `口袋番茄总需求文档 .txt` in the repository root is the running record of every
+  requirement from v0.1.0 on. Bring it up to date in the same commit **before**
+  any push to `main` or any `v<version>` tag, and keep it out of the packages:
+  `scripts/package.sh` copies only the binary and the licences.
+
 - `gizlet.toml` describes the app for the Store and devices, as the [format specification](https://github.com/gizlet/gizlet/blob/main/docs/gizlet-toml.md) defines. Keep `id`, the package targets, and the save layout compatible with released versions.
 - Every push to `main` publishes the development release `<version>-dev.<run number>` through CI, to the Store's dev channel. The tag `v<version>` on a commit in `main` publishes the stable release; after it, open a pull request that raises `version`. Keep `version` plain, without a `-` or `+` suffix, and change it only after a stable release or for an agreed release.
 - Design for the R36S's D-pad, A, and B on every screen, with keyboard equivalents on desktop. Lay out from the screen's actual size, never a fixed resolution: the same package runs on the R36S (640×480), the R36MAX2 (1024×768) and desktop windows of any size, so check at least 640×480, 1024×768 and a resized desktop window. Confirm and back follow the Launcher's A/B setting in `GIZLET_SWAP_AB`.
