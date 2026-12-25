@@ -35,11 +35,11 @@ own component set, so colors, type and controls match the Launcher.
   folder, and the tally starts again at zero on a new local day.
 - **B** asks before leaving, and pauses the countdown.
 
-It runs in **Gizlet for macOS** too, on Apple silicon and on Intel (through
-Rosetta), and in a browser through the Store's **Play online**, from the same
-source and the same save format. The browser page has no folder of its own, so
-the save lives in the page's own storage; the page opens the audio at the start
-and lets the first touch start it, and it starts in the reader's language.
+The Store ships the handheld package only: the macOS build and the browser page
+still run from this repository for development, but neither is published — the
+app is held to the handheld, so it has no **Play online** and no desktop
+download. (`web/` keeps the page and the browser playtests; a browser page has
+no folder of its own, so its save lives in the page's own storage.)
 
 ## Controls
 
@@ -110,15 +110,18 @@ That is how the screenshots and the scripted checks reach a state without waitin
 
 ## Distribution
 
-The Store installs the Gizlet OS package (`aarch64-unknown-linux-gnu`,
-`tier = "lite"`) on the handheld and the two macOS packages
-(`aarch64-apple-darwin` and `x86_64-apple-darwin`, `tier = "full"`) in Gizlet
-for macOS, which asks for `full` first and falls back to Intel under Rosetta.
-`./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin` builds both
-on a Mac; CI does it on `macos-26`. The `wasm32-unknown-emscripten` package is
-what the Store's **Play online** opens in the gizlet.io player; CI builds and
-plays it on `ubuntu-24.04` with Emscripten 7.0.1 and a headless Chromium. Every
-push to `main` publishes the development release `0.3.0-dev.<run>`; the tag
+The Store installs one package: the Gizlet OS build
+(`aarch64-unknown-linux-gnu`, `tier = "lite"`) on the handheld. CI builds it and
+publishes it on `ubuntu-24.04`.
+
+The macOS packages and the browser package are no longer shipped, which is why
+the Store card has no desktop download and no **Play online**. Their code stays
+in the tree and builds locally — `./scripts/dev.sh package
+aarch64-apple-darwin x86_64-apple-darwin` on a Mac, `./scripts/dev.sh web` with
+Emscripten on `PATH` — but `gizlet.toml` declares neither, so nothing publishes
+them. Bring a `[[packages]]` entry back to ship one again.
+
+Every push to `main` publishes the development release `0.3.0-dev.<run>`; the tag
 `v0.3.0` on `main` publishes the stable release.
 
 ## License

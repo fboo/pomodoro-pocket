@@ -74,58 +74,9 @@ jobs:
             dist/*.gzla
           if-no-files-found: error
           overwrite: true
-  package-macos:
-    name: Test and package (macOS)
-    runs-on: macos-26
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          lfs: true
-          persist-credentials: false
-      # Writes this run's version, such as 0.1.0-dev.52, into the runner's gizlet.toml.
-      - uses: gizlet/.github/.github/actions/version@latest
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - run: ./scripts/dev.sh test
-      - run: ./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: gizlet-packages-macos
-          path: dist/*.gzl
-          if-no-files-found: error
-          overwrite: true
-  package-web:
-    name: Test and package (web)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          lfs: true
-          persist-credentials: false
-      # Writes this run's version, such as 0.3.0-dev.52, into the runner's gizlet.toml.
-      - uses: gizlet/.github/.github/actions/version@latest
-      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021
-        with:
-          version: 7.0.1
-      - run: rustup target add wasm32-unknown-emscripten
-      - run: npm ci --prefix web && web/node_modules/.bin/playwright install --with-deps chromium
-      # The web package the gizlet.io player runs (Play online).
-      - run: ./scripts/dev.sh package wasm32-unknown-emscripten
-      - run: ./scripts/dev.sh test-web
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: gizlet-packages-web
-          path: dist/*.gzl
-          if-no-files-found: error
-          overwrite: true
   packages:
     name: Collect packages
-    needs: [package, package-macos, package-web]
+    needs: [package]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
