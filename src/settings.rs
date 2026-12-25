@@ -39,7 +39,7 @@ impl Default for Settings {
             long_min: 15,
             rounds: 4,
             chime: true,
-            flip_break: false,
+            flip_break: true,
         }
     }
 }
@@ -167,8 +167,8 @@ mod tests {
     #[test]
     fn the_break_flip_flips() {
         let mut s = Settings::default();
-        assert!(!s.flip_break, "the fruit stays the right way round by default");
+        assert!(s.flip_break, "the fruit turns its back on a break by default");
         assert!(s.adjust(Field::Flip, 1));
-        assert!(s.flip_break);
+        assert!(!s.flip_break);
     }
 }

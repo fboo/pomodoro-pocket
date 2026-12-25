@@ -130,7 +130,18 @@ impl Timer {
     /// the hour: one second past 59:59 reads 00:00, the way the minute counter
     /// starts over at sixty.
     pub fn nudge(&mut self, step: u64) {
-        self.remaining = ((self.display_seconds() + step) % 3600) as f64;
+        // The keys move one dial at a time, the way the digits read: the minute
+        // key turns the minutes over at sixty and leaves the seconds alone, and
+        // the second key turns the seconds over at sixty without carrying into
+        // the minute.
+        let total = self.display_seconds();
+        let (minutes, seconds) = ((total / 60) % 60, total % 60);
+        let total = if step % 60 == 0 {
+            (minutes + step / 60) % 60 * 60 + seconds
+        } else {
+            minutes * 60 + (seconds + step) % 60
+        };
+        self.remaining = total as f64;
     }
 
     /// Puts the digits back to 00:00, paused.
@@ -245,15 +256,17 @@ mod tests {
         }
         assert_eq!(timer.clock(), "00:59");
         timer.nudge(1);
-        assert_eq!(timer.clock(), "01:00", "sixty seconds carries into the minute");
+        assert_eq!(timer.clock(), "00:00", "sixty seconds turns over to zero and leaves the minute");
         for _ in 0..58 {
             timer.nudge(60);
         }
-        assert_eq!(timer.clock(), "59:00");
+        assert_eq!(timer.clock(), "58:00");
         for _ in 0..60 {
             timer.nudge(1);
         }
-        assert_eq!(timer.clock(), "00:00", "one second past 59:59 reads 00:00");
+        assert_eq!(timer.clock(), "58:00", "the seconds turn over on their own");
+        timer.nudge(60);
+        assert_eq!(timer.clock(), "59:00");
     }
 
     #[test]

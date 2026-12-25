@@ -184,6 +184,9 @@ struct Pocket {
     /// page the press opens reads the same press as its own done key, which
     /// would shut the sheet again on the spot.
     sheet_key: Option<f64>,
+    /// Whether the Launcher swaps A and B (`GIZLET_SWAP_AB`), as the framework
+    /// reads it: the hand-lettered SELECT word has to letter A and B its way.
+    swap_ab: bool,
     /// Which arrow is held now, left then right, in the order the page draws
     /// the two chevrons beside the action: the held one goes a shade deeper.
     turn: [bool; 2],
@@ -289,6 +292,7 @@ impl Pocket {
             nudge_held: [0.0; 2],
             nudge_next: [0.0; 2],
             sheet_key: None,
+            swap_ab: rayui::platform::input::Controls::default().swap_ab,
             turn: [false; 2],
             l3: false,
             status: Status::read(0),
@@ -1199,7 +1203,20 @@ impl rayui::App for Pocket {
             let ink = alpha(skin.ink, self.reveal);
             let paper = skin.page;
             let label = lang.add_minute().to_string();
-            page = page.overlay(Some(custom(move |p, _r, _s| draw_select_hint(p, &label, ink, paper)).fill()));
+            let strings = rayui::shell::Strings::current();
+            let swap = self.swap_ab;
+            // The framework's own words for the four it draws, so SELECT's word
+            // stands in their line: the letters follow the Launcher's A/B, and
+            // X and START say what this app's own bindings say.
+            let words = [
+                (rayui::shell::Glyph::Activate.text(swap), strings.select),
+                (rayui::shell::Glyph::Back.text(swap), strings.back),
+                (rayui::shell::Glyph::Secondary.text(swap), lang.zero_digits()),
+                (rayui::shell::Glyph::Menu.text(swap), lang.add_second()),
+            ];
+            page = page.overlay(Some(
+                custom(move |p, _r, _s| draw_select_hint(p, &label, words, ink, paper)).fill(),
+            ));
         }
         if self.confirm_leave && self.screen == Screen::Timer {
             page.overlay(Some(
@@ -2386,16 +2403,34 @@ fn flash_at(since: f32) -> f32 {
 
 /// The SELECT key's word on the hint bar. Rayui letters Start and X from an
 /// element's bindings and reads SELECT for nobody, so the one key it cannot
-/// write is put on the bar here: the same size, pill and colours the bar uses
-/// for the others, at the left the bar keeps clear of its own right-aligned
-/// hints.
-fn draw_select_hint(p: &mut Painter, label: &str, ink: Color, paper: Color) {
-    let (size, radius) = (23.0, 14.0);
+/// write is put on the bar here, in the bar's own size, pills and colours, and
+/// to the left of the words the framework draws: the mocks put the three digit
+/// keys first, then the back and the select.
+fn draw_select_hint(
+    p: &mut Painter,
+    label: &str,
+    words: [(&str, &str); 4],
+    ink: Color,
+    paper: Color,
+) {
+    let (size, radius, gap) = (23.0, 14.0, 28.0);
     let cy = p.h - p.theme.density.bottom_bar / 2.0;
-    let x = p.theme.density.margin + 110.0;
+    // The bar walks its words from the right edge, one behind the other: A,
+    // then B, then X, then START. Measured the same way here, the walk ends
+    // where SELECT's label is to finish.
+    let mut x = p.w - p.theme.density.margin;
+    for (glyph, text) in words {
+        let gw = if glyph.chars().count() == 1 {
+            radius * 2.0
+        } else {
+            icons::pill_width(p, glyph, radius * 2.0)
+        };
+        x -= p.measure(text, size, Weight::Regular) + 8.0 + gw + gap;
+    }
+    let lw = p.measure(label, size, Weight::Regular);
+    p.text_mid(label, x - lw, cy, size, Weight::Regular, ink);
     let gw = icons::pill_width(p, "SELECT", radius * 2.0);
-    icons::pill_glyph(p, "SELECT", x + gw / 2.0, cy, radius * 2.0, ink, paper);
-    p.text_mid(label, x + gw + 10.0, cy, size, Weight::Regular, ink);
+    icons::pill_glyph(p, "SELECT", x - lw - 8.0 - gw / 2.0, cy, radius * 2.0, ink, paper);
 }
 
 fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {

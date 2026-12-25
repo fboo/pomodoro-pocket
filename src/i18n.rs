@@ -149,15 +149,15 @@ impl Lang {
     /// stands still.
     pub fn add_second(self) -> &'static str {
         match self {
-            Lang::En => "+1 sec",
-            Lang::Zh => "加 1 秒",
+            Lang::En => "+ sec",
+            Lang::Zh => "+ 秒",
         }
     }
 
     pub fn add_minute(self) -> &'static str {
         match self {
-            Lang::En => "+1 min",
-            Lang::Zh => "加 1 分",
+            Lang::En => "+ min",
+            Lang::Zh => "+ 分",
         }
     }
 
