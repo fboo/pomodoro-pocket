@@ -8,32 +8,14 @@ pub enum Lang {
     Zh,
 }
 
-#[cfg(target_os = "emscripten")]
-extern "C" {
-    /// The page's answer, from `web/saves.js`: 1 for Chinese, 0 for anything else.
-    fn pomodoro_chinese() -> i32;
-}
-
 impl Lang {
-    /// Reads `GIZLET_LANG`, as Gizlet OS sets it; a browser page, which has no
-    /// environment, asks its own page for the reader's language instead.
+    /// Reads `GIZLET_LANG`, as Gizlet OS sets it; a desktop run without one
+    /// speaks English.
     pub fn from_env() -> Lang {
         match std::env::var("GIZLET_LANG") {
             Ok(value) if value.to_lowercase().starts_with("zh") => Lang::Zh,
-            Ok(_) => Lang::En,
-            Err(_) => Lang::from_page(),
+            _ => Lang::En,
         }
-    }
-
-    #[cfg(target_os = "emscripten")]
-    fn from_page() -> Lang {
-        // SAFETY: the page defines this function and only reads the browser's language.
-        if unsafe { pomodoro_chinese() } == 1 { Lang::Zh } else { Lang::En }
-    }
-
-    #[cfg(not(target_os = "emscripten"))]
-    fn from_page() -> Lang {
-        Lang::En
     }
 
     pub fn title(self) -> &'static str {
@@ -160,6 +142,29 @@ impl Lang {
         match self {
             Lang::En => "History",
             Lang::Zh => "统计",
+        }
+    }
+
+    /// The pad's three digit keys, as the hint bar says them while the timer
+    /// stands still.
+    pub fn add_second(self) -> &'static str {
+        match self {
+            Lang::En => "+1 sec",
+            Lang::Zh => "加 1 秒",
+        }
+    }
+
+    pub fn add_minute(self) -> &'static str {
+        match self {
+            Lang::En => "+1 min",
+            Lang::Zh => "加 1 分",
+        }
+    }
+
+    pub fn zero_digits(self) -> &'static str {
+        match self {
+            Lang::En => "Zero",
+            Lang::Zh => "归零",
         }
     }
 

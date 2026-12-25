@@ -33,15 +33,7 @@ pub struct Chime {
 
 impl Chime {
     pub fn new() -> Chime {
-        #[allow(unused_mut)]
-        let mut chime = Chime { sound: None, gave_up: false };
-        // The browser starts a page's audio only after a touch, and the device
-        // it opened then stays open. Opening it now lets the browser's own
-        // unlock listener resume it on the first touch, so a phase that ends
-        // later still chimes.
-        #[cfg(target_os = "emscripten")]
-        chime.open();
-        chime
+        Chime { sound: None, gave_up: false }
     }
 
     /// Plays the chime, loading it and opening the device on first use.

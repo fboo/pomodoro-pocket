@@ -126,6 +126,18 @@ impl Timer {
         self.remaining = self.duration(self.phase);
     }
 
+    /// Moves the digits on `step` seconds while the timer stands still, round
+    /// the hour: one second past 59:59 reads 00:00, the way the minute counter
+    /// starts over at sixty.
+    pub fn nudge(&mut self, step: u64) {
+        self.remaining = ((self.display_seconds() + step) % 3600) as f64;
+    }
+
+    /// Puts the digits back to 00:00, paused.
+    pub fn zero(&mut self) {
+        self.remaining = 0.0;
+    }
+
     /// Advances the countdown by `dt` seconds. Returns true when what the
     /// screen shows changed, so a still second is not redrawn.
     pub fn tick(&mut self, dt: f64) -> bool {
@@ -205,6 +217,56 @@ mod tests {
         let mut timer = classic();
         assert!(!timer.tick(1.0));
         assert_eq!(timer.clock(), "25:00");
+    }
+
+    #[test]
+    fn the_minute_key_moves_the_digits_on_by_a_minute() {
+        let mut timer = classic();
+        timer.zero();
+        assert_eq!(timer.clock(), "00:00");
+        timer.nudge(60);
+        assert_eq!(timer.clock(), "01:00");
+        for _ in 0..58 {
+            timer.nudge(60);
+        }
+        assert_eq!(timer.clock(), "59:00");
+        timer.nudge(60);
+        assert_eq!(timer.clock(), "00:00", "the minute counter starts over at sixty");
+    }
+
+    #[test]
+    fn the_second_key_moves_the_digits_on_by_a_second() {
+        let mut timer = classic();
+        timer.zero();
+        timer.nudge(1);
+        assert_eq!(timer.clock(), "00:01");
+        for _ in 0..58 {
+            timer.nudge(1);
+        }
+        assert_eq!(timer.clock(), "00:59");
+        timer.nudge(1);
+        assert_eq!(timer.clock(), "01:00", "sixty seconds carries into the minute");
+        for _ in 0..58 {
+            timer.nudge(60);
+        }
+        assert_eq!(timer.clock(), "59:00");
+        for _ in 0..60 {
+            timer.nudge(1);
+        }
+        assert_eq!(timer.clock(), "00:00", "one second past 59:59 reads 00:00");
+    }
+
+    #[test]
+    fn the_digits_start_from_whatever_is_left() {
+        let mut timer = classic();
+        timer.toggle();
+        run_for(&mut timer, 60.4);
+        timer.toggle();
+        assert_eq!(timer.clock(), "24:00");
+        timer.nudge(60);
+        assert_eq!(timer.clock(), "25:00");
+        timer.nudge(1);
+        assert_eq!(timer.clock(), "25:01");
     }
 
     #[test]

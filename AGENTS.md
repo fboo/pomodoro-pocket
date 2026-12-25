@@ -16,10 +16,8 @@ packaging, assets, or `gizlet.toml`.
 | `./scripts/dev.sh run` | Runs the desktop prototype with keyboard and controller input. |
 | `./scripts/dev.sh build` | Builds the desktop binary with `Cargo.lock`. |
 | `./scripts/dev.sh test` | Runs the unit tests for the countdown, the lengths, the chime, the save file, the day rollover and the saved tally. |
-| `./scripts/dev.sh package [TARGET...]` | Writes the `.gzl` packages declared in `gizlet.toml` to `dist/`; no target builds the Gizlet OS package, `aarch64-apple-darwin x86_64-apple-darwin` build the macOS ones on a Mac. |
+| `./scripts/dev.sh package [TARGET...]` | Writes the `.gzl` packages declared in `gizlet.toml` to `dist/`; no target builds the Gizlet OS package. |
 | `./scripts/dev.sh shots` | Re-renders `store/s1..s5.png` at 1024×768 on a host with a display. |
-| `./scripts/dev.sh web` | Builds the browser package into `dist/web`; needs `emsdk` on `PATH`. |
-| `./scripts/dev.sh test-web` | Plays a round in a headless browser twice, on the page of its own and in a sandboxed player frame; needs `npm ci --prefix web` once. |
 
 ## Gizlet rules
 
@@ -34,7 +32,7 @@ packaging, assets, or `gizlet.toml`.
 - Read the keyboard and controllers through rayui, which uses gizlet/device-input and applies the player's mapping everywhere. Do not add a key table of the app's own.
 - Keep `src/timer.rs` and `src/settings.rs` free of window and file code, and take every end-of-phase sound from `src/chime.rs` rather than a shipped audio file.
 - Keep personal state under `GIZLET_SAVE_DIR` — the tally, the chosen lengths and the history live in `pomodoro-pocket.save` there; keep the `v2` format readable and the first format loading. Choose localized text from `GIZLET_LANG`; every string goes through `src/i18n.rs`.
-- Only the handheld package is published: `gizlet.toml` declares the Gizlet OS `lite` target alone, so the Store has no macOS download and no Play online. The macOS and `wasm32-unknown-emscripten` builds still work locally (`./scripts/dev.sh package aarch64-apple-darwin x86_64-apple-darwin`, `./scripts/dev.sh web`), and their code stays — desktop builds leave out the `gizlet-os` feature, so keep handheld-only code behind it; in the browser keep `src/timer.rs` free of platform code, take every save through `web/saves.js` and the page's `gizlet-input` storage, and prefer `cfg(target_os = "emscripten")` over weakening the desktop path. Shipping either again means adding its `[[packages]]` entry and its CI job back.
+- The handheld is the only target: `gizlet.toml` declares the Gizlet OS `lite` package alone, so the Store has no macOS download and no Play online, and the macOS and browser targets are gone from the tree — no `web/`, no Emscripten build, no `cfg(target_os = "emscripten")` paths. Do not bring one back without the player asking for it. The desktop window `./scripts/dev.sh run` opens is the same `src/` built for the developer's machine (it leaves out the `gizlet-os` feature, so keep handheld-only code behind it); it is for trying the app, not a package.
 - Ship only code and assets the project may redistribute. Record each third-party asset in `ASSETS.md` and keep the license notices of copied code.
 - Keep `README.md` and this file current when commands, controls, structure, or rules change.
 

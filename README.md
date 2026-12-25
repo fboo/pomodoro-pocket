@@ -35,11 +35,10 @@ own component set, so colors, type and controls match the Launcher.
   folder, and the tally starts again at zero on a new local day.
 - **B** asks before leaving, and pauses the countdown.
 
-The Store ships the handheld package only: the macOS build and the browser page
-still run from this repository for development, but neither is published — the
-app is held to the handheld, so it has no **Play online** and no desktop
-download. (`web/` keeps the page and the browser playtests; a browser page has
-no folder of its own, so its save lives in the page's own storage.)
+The app is the handheld's alone: the Store ships the Gizlet OS package, and
+there is no desktop download and no **Play online**. The desktop window the
+commands below open is the same app built for the developer's machine, nothing
+is published for it.
 
 ## Controls
 
@@ -81,8 +80,6 @@ Run these from the repository root.
 | `./scripts/dev.sh build` | Builds the desktop binary. |
 | `./scripts/dev.sh test` | Runs the unit tests for the countdown, the lengths, the chime, the save file and the date math; needs no window. |
 | `./scripts/dev.sh package` | Builds the packages declared in `gizlet.toml` into `dist/`. The device target needs zig and `GIZLET_RAYLIB_LIB`; CI does it on `ubuntu-24.04-arm`. |
-| `./scripts/dev.sh web` | Builds the browser package into `dist/web` with Emscripten (`emsdk` on `PATH`). |
-| `./scripts/dev.sh test-web` | Plays a round in a headless browser twice — on the page of its own and inside a sandboxed player frame — after `web`. Needs `npm ci --prefix web` once. |
 | `./scripts/dev.sh shots` | Re-renders the five `store/s*.png` screenshots at 1024×768 through rayui's scripted input, on a host with a display. |
 | `python3 scripts/bump.py 0.3.0` | Sets the version in `Cargo.toml` and `gizlet.toml` together. The screen reads it at build time and the Store reads `gizlet.toml`, so `build.rs` refuses to build when the two disagree. |
 
@@ -100,13 +97,11 @@ That is how the screenshots and the scripted checks reach a state without waitin
 | `src/settings.rs` | The lengths, the set size and the chime switch, their ranges and steps, with unit tests. |
 | `src/store.rs` | The tally, the lengths and a month of history in `GIZLET_SAVE_DIR/pomodoro-pocket.save` (format `v2`, still reading the first format), plus the local date and weekday math. |
 | `src/chime.rs` | The end-of-phase chime, synthesized into a raylib sound at the first play so no audio file ships with the app. |
-| `src/i18n.rs` | Every string, in English and Simplified Chinese, chosen by `GIZLET_LANG` (in a browser, by the page's own language). |
+| `src/i18n.rs` | Every string, in English and Simplified Chinese, chosen by `GIZLET_LANG`. |
 | `src/main.rs` | The screens: the countdown, the settings page, the seven-day chart, the confirm dialog. |
 | `gizlet.toml` | The Store listing and the package list. |
 | `scripts/dev.sh` | Run, build, test, package, screenshots. |
 | `scripts/package.sh`, `scripts/pack.py`, `scripts/zig-cc` | The device build and the `.gzl` assembly, adapted from [gizlet/overeaten](https://github.com/gizlet/overeaten) (MIT). |
-| `scripts/web.sh` | The `wasm32-unknown-emscripten` build: raylib for the browser, gizlet/device-input's web glue, and the page's own files into `dist/web`. |
-| `web/` | The page: the handheld case, the key labels, the save and language bridge to `gizlet-input`, and the two browser playtests. |
 
 ## Distribution
 
@@ -114,12 +109,11 @@ The Store installs one package: the Gizlet OS build
 (`aarch64-unknown-linux-gnu`, `tier = "lite"`) on the handheld. CI builds it and
 publishes it on `ubuntu-24.04`.
 
-The macOS packages and the browser package are no longer shipped, which is why
-the Store card has no desktop download and no **Play online**. Their code stays
-in the tree and builds locally — `./scripts/dev.sh package
-aarch64-apple-darwin x86_64-apple-darwin` on a Mac, `./scripts/dev.sh web` with
-Emscripten on `PATH` — but `gizlet.toml` declares neither, so nothing publishes
-them. Bring a `[[packages]]` entry back to ship one again.
+The macOS packages and the browser page were dropped for good: `gizlet.toml`
+declares the handheld target alone, the packaging scripts know no other, and the
+browser build, its page and its playtests are gone from the tree. The desktop
+window the dev commands open builds from the same `src/` for the developer to
+try the app on a machine; it is not a package and is not published.
 
 Every push to `main` publishes the development release `0.3.0-dev.<run>`; the tag
 `v0.3.0` on `main` publishes the stable release.

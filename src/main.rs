@@ -23,7 +23,7 @@ use rayui::platform::input::Button;
 use rayui::platform::status::Status;
 use raylib_sys::Color;
 use rayui::prelude::*;
-use rayui::theme::{mix, rgb, rgba, ColorScheme, TextStyle, Theme};
+use rayui::theme::{alpha, mix, rgb, rgba, ColorScheme, TextStyle, Theme};
 use settings::{Field, Settings};
 use timer::{Phase, Timer};
 
@@ -52,6 +52,13 @@ enum Msg {
     /// A click on a settings row: the row decides left or right by the mouse.
     Step(Field),
     Defaults,
+    /// Moves the digits on by a minute or a second while the timer stands still.
+    Nudge(u64),
+    /// Puts the digits back to 00:00 while the timer stands still.
+    Zero,
+    /// A bound key that only writes its word on the hint bar: the pad's own
+    /// edge in `tick` does the work, so the framework's press must not.
+    Hint,
     /// Switches between the day and the night.
     Skin,
     /// Opens or shuts the tuning sheet, which only a development build has.
@@ -89,9 +96,6 @@ struct Pocket {
     /// Where each settings row last drew its two arrows, so a click can tell
     /// them apart; filled by the paint, read by the click.
     arrows: [Rc<Cell<(f32, f32)>>; 4],
-    /// The screen the page was last told about, so the browser's own tests can
-    /// see where the app stands.
-    told: u8,
     /// The set whose long break has been started, so its reward line stays put
     /// away from the moment the set closed.
     break_started: Option<u32>,
@@ -165,13 +169,17 @@ struct Pocket {
     /// A reader of the pad's own buttons. L3, X, Y and the arrows are not page
     /// keys: the page binds none of them, so the hint bar never names them.
     pad: Option<rayui::platform::input::Controls>,
-    /// The four held a frame ago, in the order left, right, X, Y, so a press
-    /// acts once.
-    keys: [bool; 4],
+    /// The pad's own buttons held a frame ago, in the order left, right, X, Y,
+    /// L3, select, start, so a press acts once.
+    keys: [bool; 7],
     /// How long each arrow has been held, and when its next repeat falls, so
     /// holding one turns the fruit on the pad's own beat.
     key_held: [f32; 2],
     key_next: [f32; 2],
+    /// The same for the minute and the second key, which step the digits while
+    /// held: minutes first, then seconds.
+    nudge_held: [f32; 2],
+    nudge_next: [f32; 2],
     /// When Y opened the sheet off the pad, if it has not come up since: the
     /// page the press opens reads the same press as its own done key, which
     /// would shut the sheet again on the spot.
@@ -275,9 +283,11 @@ impl Pocket {
             flash: None,
             flash_now: 0.0,
             pad: Some(rayui::platform::input::Controls::new(false)),
-            keys: [false; 4],
+            keys: [false; 7],
             key_held: [0.0; 2],
             key_next: [0.0; 2],
+            nudge_held: [0.0; 2],
+            nudge_next: [0.0; 2],
             sheet_key: None,
             turn: [false; 2],
             l3: false,
@@ -288,7 +298,6 @@ impl Pocket {
             last_finished: None,
             confirm_leave: false,
             night: saved_night,
-            told: 3,
             break_started: None,
             visits: 0,
             settings_focus: Rc::new(Cell::new(0)),
@@ -395,6 +404,13 @@ impl Pocket {
         let top = CAPSULE_TOP * u - self.theme().density.top_bar - 4.0;
         let ink = skin_of(self.night).ink;
         let reveal = self.reveal;
+        // SELECT, START and X step the digits while the timer stands still. The
+        // pad's own edges do the stepping in `tick`; the two keys the framework
+        // can bind are bound to a message that says nothing, so that their
+        // words stand on the hint bar. SELECT has no binding of rayui's own and
+        // is lettered there by hand.
+        let still = !timer.running;
+        let second = |el: Element<Msg>| if still { el.on_secondary(Msg::Hint, lang.zero_digits()) } else { el };
         let capsule = |rest: &'static ImageSource,
                        lit: &'static ImageSource,
                        name: &str,
@@ -402,48 +418,54 @@ impl Pocket {
                        place: i8| {
             let name = name.to_string();
             let spot = spot.clone();
-            custom(move |p, r, s| {
-                if s.focused {
-                    spot.set(place);
-                }
-                let keep = p.opacity;
-                p.opacity = keep * reveal;
-                draw_capsule(p, r, s, rest, lit, &name, ink);
-                p.opacity = keep;
-            })
+            second(
+                custom(move |p, r, s| {
+                    if s.focused {
+                        spot.set(place);
+                    }
+                    let keep = p.opacity;
+                    p.opacity = keep * reveal;
+                    draw_capsule(p, r, s, rest, lit, &name, ink);
+                    p.opacity = keep;
+                })
                 .width(Size::Fixed(CAPSULE_W * u))
                 .height(Size::Fixed(CAPSULE_H * u))
-                .on_press(msg)
+                .on_press(msg),
+            )
         };
         // The day and night switch under the capsules, the drawings' own moon on
         // the day page and sun on the night one, turned red by the focus.
         let (switch_art, switch_lit) =
             if self.night { (&SWITCH_NIGHT, &SWITCH_NIGHT_LIT) } else { (&SWITCH_DAY, &SWITCH_DAY_LIT) };
         let spot_switch = spot.clone();
-        let switch = custom(move |p, r, s| {
-            if s.focused {
-                spot_switch.set(4);
-            }
-            let keep = p.opacity;
-            p.opacity = keep * reveal;
-            draw_icon(p, r, s, switch_art, switch_lit);
-            p.opacity = keep;
-        })
+        let switch = second(
+            custom(move |p, r, s| {
+                if s.focused {
+                    spot_switch.set(4);
+                }
+                let keep = p.opacity;
+                p.opacity = keep * reveal;
+                draw_icon(p, r, s, switch_art, switch_lit);
+                p.opacity = keep;
+            })
             .width(Size::Fixed(SWITCH_W * u))
             .height(Size::Fixed(SWITCH_H * u))
-            .on_press(Msg::Skin);
+            .on_press(Msg::Skin),
+        );
         let capsules = column([
             capsule(&RESET_ART, &RESET_LIT, lang.reset(), Msg::Reset, 0),
             capsule(&SKIP_ART, &SKIP_LIT, lang.skip(), Msg::Skip, 1),
             // The action is the framework's filled capsule: its own rim, ring
             // and lettering, so it can hold the focus and read on both skins.
-            button("")
-                .text_style(label)
-                .button_style(ButtonStyle::Text)
-                .width(Size::Fixed(ACTION_W * u))
-                .height(Size::Fixed(ACTION_H * u))
-                .autofocus()
-                .on_press(Msg::Toggle),
+            second(
+                button("")
+                    .text_style(label)
+                    .button_style(ButtonStyle::Text)
+                    .width(Size::Fixed(ACTION_W * u))
+                    .height(Size::Fixed(ACTION_H * u))
+                    .autofocus()
+                    .on_press(Msg::Toggle),
+            ),
             capsule(&COG_ART, &COG_LIT, lang.settings(), Msg::OpenLengths, 2),
             capsule(&STATS_ART, &STATS_LIT, lang.stats(), Msg::OpenWeek, 3),
         ])
@@ -468,10 +490,15 @@ impl Pocket {
 
         let side = row([side]).justify(Justify::End).fill();
 
-        // X, Y and the arrows are read off the pad in `tick`, not bound here: a
-        // bound key puts a word on the hint bar, and the bar on this page is to
-        // say only what the pad's walk of the capsules does.
-        stack([art, side]).fill().into()
+        // START's word goes on the bar through the page's own scope, the way
+        // the framework reads one; X is bound on each capsule above, since the
+        // bar asks only the focused element for it. Y and the arrows stay off
+        // the pad's bindings: they are read in `tick`.
+        let mut home = stack([art, side]).fill();
+        if still {
+            home = home.on_menu(Msg::Hint, lang.add_second());
+        }
+        home.into()
     }
 
     /// The index of a settings row's arrow record.
@@ -1061,14 +1088,6 @@ impl rayui::App for Pocket {
         theme
     }
 
-    /// Rayui's interface sounds stay off in the browser: closing raylib's
-    /// web audio device shuts its AudioContext for good, so a click sound that
-    /// comes and goes would take the chime with it. The page keeps only the
-    /// chime, which opens the device once and leaves it open.
-    fn sounds(&self) -> bool {
-        !cfg!(target_os = "emscripten")
-    }
-
     fn seed_text(&self) -> Vec<String> {
         let lang = self.lang;
         let mut text = vec![
@@ -1172,6 +1191,16 @@ impl rayui::App for Pocket {
         if self.tune_gate && self.tuning && !self.confirm_leave && self.screen == Screen::Timer {
             page = page.overlay(Some(self.tune_side(viewport().0 / 1024.0)));
         }
+        if self.screen == Screen::Timer && !self.timer.running && !self.confirm_leave && !self.tuning {
+            // SELECT has no binding of rayui's own — the framework reads it for
+            // nobody — so the third digit key is lettered on the bar here, in
+            // the bar's own size, pill and colours.
+            let skin = skin_of(self.night);
+            let ink = alpha(skin.ink, self.reveal);
+            let paper = skin.page;
+            let label = lang.add_minute().to_string();
+            page = page.overlay(Some(custom(move |p, _r, _s| draw_select_hint(p, &label, ink, paper)).fill()));
+        }
         if self.confirm_leave && self.screen == Screen::Timer {
             page.overlay(Some(
                 // The question sits in the card's middle at the buttons' own
@@ -1216,6 +1245,22 @@ impl rayui::App for Pocket {
             }
             Msg::Skip => self.timer.skip(),
             Msg::Reset => self.timer.reset(),
+            // The digits can be set while the timer stands still. Pressing
+            // either key once steps it, holding one keeps it coming; a counting
+            // timer ignores both, as X does.
+            Msg::Nudge(by) => {
+                if !self.timer.running {
+                    self.timer.nudge(by);
+                    self.timer.finished = None;
+                }
+            }
+            Msg::Zero => {
+                if !self.timer.running {
+                    self.timer.zero();
+                    self.timer.finished = None;
+                }
+            }
+            Msg::Hint => {}
             Msg::Skin => {
                 self.night = !self.night;
                 self.saved.night = self.night;
@@ -1339,10 +1384,10 @@ impl rayui::App for Pocket {
             }
         }
         // One read of the pad's own buttons. L3 opens a tuning build's sheet, and
-        // the home page's three shortcuts the hint bar says nothing of come from
-        // the same read: no page key is bound for them, as rayui has none for L3
-        // and a bound key would put a word on the bar.
-        let mut held = [false; 5];
+        // the home page's shortcuts the hint bar says nothing of come from the
+        // same read: no page key is bound for them, as rayui has none for L3 and
+        // a bound key would put a word on the bar.
+        let mut held = [false; 7];
         if let Some(pad) = self.pad.as_mut() {
             let raw = pad.read_raw(cx.now);
             let mut all = raw.pad;
@@ -1353,6 +1398,8 @@ impl rayui::App for Pocket {
                 Button::X,
                 Button::Y,
                 Button::L3,
+                Button::Select,
+                Button::Start,
             ]
             .map(|b| all.down(b));
             // A stick counts as the arrow it is pushed to, as rayui reads one:
@@ -1375,11 +1422,11 @@ impl rayui::App for Pocket {
             }
             self.l3 = l3;
         }
-        // The home page's own three: Y opens the sheet, X swaps the light, and
-        // the arrows turn the fruit half a turn the way they were pressed — the
-        // same messages the page used to send, so the keys act as they always
-        // have while the bar no longer names them. The arrows keep the pad's
-        // held repeats; the other two act once a press.
+        // The home page's own shortcuts, none of them on the hint bar: Y opens
+        // the sheet, X puts the digits back to 00:00, the arrows turn the fruit
+        // half a turn the way they were pressed, and SELECT and START step the
+        // digits up while the timer stands still. The arrows keep the pad's held
+        // repeats, and so do the two stepping keys.
         let home = self.screen == Screen::Timer && !self.confirm_leave && !self.tuning;
         self.turn = if home { [held[0], held[1]] } else { [false, false] };
         if home {
@@ -1388,7 +1435,7 @@ impl rayui::App for Pocket {
                 self.update(Msg::OpenLengths, cx);
             }
             if held[2] && !self.keys[2] {
-                self.update(Msg::Skin, cx);
+                self.update(Msg::Zero, cx);
             }
             for (i, dir) in [-1i8, 1].into_iter().enumerate() {
                 if !held[i] {
@@ -1407,14 +1454,34 @@ impl rayui::App for Pocket {
                     }
                 }
             }
+            // SELECT is the minute, START the second, the way the digits read.
+            for (i, by) in [60u64, 1].into_iter().enumerate() {
+                let holding = held[5 + i];
+                if !holding {
+                    self.nudge_held[i] = 0.0;
+                    continue;
+                }
+                if !self.keys[5 + i] {
+                    self.nudge_held[i] = 0.0;
+                    self.nudge_next[i] = KEY_REPEAT_DELAY;
+                    self.update(Msg::Nudge(by), cx);
+                } else {
+                    self.nudge_held[i] += step as f32;
+                    if self.nudge_held[i] >= self.nudge_next[i] {
+                        self.nudge_next[i] += KEY_REPEAT_EVERY;
+                        self.update(Msg::Nudge(by), cx);
+                    }
+                }
+            }
         } else {
             self.key_held = [0.0; 2];
+            self.nudge_held = [0.0; 2];
         }
         // The press is over: from here Y is the done key on the sheet it opened.
         if !held[3] {
             self.sheet_key = None;
         }
-        self.keys = [held[0], held[1], held[2], held[3]];
+        self.keys = held;
         // The greeting holds the back for a moment, then sends the fruit round.
         // The hold keeps asking for frames, so the turn starts on its beat
         // instead of on the loop's next waking.
@@ -1598,33 +1665,8 @@ impl rayui::App for Pocket {
                 changed = true;
             }
         }
-        let here = match self.screen {
-            Screen::Timer => 0,
-            Screen::Lengths => 1,
-            Screen::Week => 2,
-        };
-        if here != self.told {
-            self.told = here;
-            tell_page(here);
-        }
         changed
     }
-}
-
-/// Names the page's canvas after the screen the app shows, so the browser's
-/// tests can wait for one instead of guessing from pixels.
-fn tell_page(here: u8) {
-    #[cfg(target_os = "emscripten")]
-    {
-        extern "C" {
-            fn pomodoro_screen(name: *const std::os::raw::c_char);
-        }
-        let name = [std::ffi::CString::new("timer").unwrap(), std::ffi::CString::new("settings").unwrap(), std::ffi::CString::new("week").unwrap()];
-        // SAFETY: the page defines it beside the wasm module and only reads the name.
-        unsafe { pomodoro_screen(name[here as usize].as_ptr()) };
-    }
-    #[cfg(not(target_os = "emscripten"))]
-    let _ = here;
 }
 
 /// The skin the timer wears. The two differ only in the art behind the dial and
@@ -2340,6 +2382,20 @@ fn flash_at(since: f32) -> f32 {
         }
     }
     shown
+}
+
+/// The SELECT key's word on the hint bar. Rayui letters Start and X from an
+/// element's bindings and reads SELECT for nobody, so the one key it cannot
+/// write is put on the bar here: the same size, pill and colours the bar uses
+/// for the others, at the left the bar keeps clear of its own right-aligned
+/// hints.
+fn draw_select_hint(p: &mut Painter, label: &str, ink: Color, paper: Color) {
+    let (size, radius) = (23.0, 14.0);
+    let cy = p.h - p.theme.density.bottom_bar / 2.0;
+    let x = p.theme.density.margin + 110.0;
+    let gw = icons::pill_width(p, "SELECT", radius * 2.0);
+    icons::pill_glyph(p, "SELECT", x + gw / 2.0, cy, radius * 2.0, ink, paper);
+    p.text_mid(label, x + gw + 10.0, cy, size, Weight::Regular, ink);
 }
 
 fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {

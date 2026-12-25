@@ -1,6 +1,6 @@
 #!/bin/sh
 # scripts/package.sh [OUT] [TARGET]: builds the app for TARGET (Gizlet OS's
-# aarch64 by default, or a desktop target) and assembles the app folder
+# aarch64 by default) and assembles the app folder
 # (dist/<target> by default) and its .gzl.
 #
 # The Gizlet OS build needs zig, the Rust target aarch64-unknown-linux-gnu and
@@ -14,18 +14,6 @@ python=${PYTHON:-python3}
 cd "$root"
 version=$("$python" -c 'import tomllib; print(tomllib.load(open("gizlet.toml", "rb"))["version"])')
 export GIZLET_APP_VERSION="$version"
-
-if [ "$target" = wasm32-unknown-emscripten ]; then
-    # The browser package is the built page, not an executable.
-    ./scripts/web.sh "$root/dist/web"
-    rm -rf "$out"
-    mkdir -p "$out/licenses"
-    cp -R "$root/dist/web/." "$out/"
-    cp LICENSE "$out/licenses/pomodoro-pocket-MIT.txt"
-    cp fonts/SpaceGrotesk-OFL.txt "$out/licenses/SpaceGrotesk-OFL.txt"
-    "$python" scripts/pack.py "$out" "$target"
-    exit 0
-fi
 
 if [ "$target" = aarch64-unknown-linux-gnu ]; then
     : "${GIZLET_RAYLIB_LIB:?set GIZLET_RAYLIB_LIB to the folder holding runtime 1 libraylib.so from gizlet/os bazel build --config=r36s //runtime:raylib}"
