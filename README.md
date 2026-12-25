@@ -22,8 +22,11 @@ own component set, so colors, type and controls match the Launcher.
 - Today's finished focus sessions show under the countdown, as a tally and as
   dots for the current set.
 - **Day and night skins**: the face wears either the daytime tomato on cream or
-  the night one on black. **X**, or the switch under the capsules, swaps them; the
-  choice is saved with the rest.
+  the night one on black. The switch under the capsules swaps them; the choice is
+  saved with the rest.
+- **SELECT** adds a minute to the length of the phase on screen and **START** a
+  second, both only while the clock is idle; hold either to keep going in steps.
+  **X** zeroes the digits to 00:00. Any other phase length follows the settings.
 - **设置 (Settings)** sets the focus length (5–60 min, steps of 5), the short
   break (1–20 min), the long break (5–45 min), how many focus sessions a set
   holds (2–8) and whether the chime plays. A change applies at once while the
@@ -47,12 +50,15 @@ is published for it.
 | D-pad up / down | Move between the rows, the capsules, the day/night switch and the two page links |
 | D-pad left / right | Change the value of a focused setting |
 | A | Press the focused button (start, pause, skip, reset, open a screen, swap the skin) |
-| X | Swap the day and night skins, wherever the focus is |
-| Y | Open the settings |
+| X | Zero the digits; on the settings page, restore the defaults |
+| Y | Open the settings, and finish with them |
+| SELECT | Add a minute to the length on screen, while the clock is idle |
+| START | Add a second to the length on screen, while the clock stays idle |
 | B | Back to the timer, or ask to leave it |
 
-On the settings page X resets the four lengths to the classic pomodoro and Y
-finishes, back to the timer; both work wherever the focus is on that page.
+On the settings page X resets the four lengths to the classic pomodoro (and both
+switches to on) and Y finishes, back to the timer; both work wherever the focus is
+on that page. While a phase is counting, SELECT and START do nothing.
 
 On a desktop window the same actions are the arrow keys, Enter or Space,
 Escape or Backspace, and the X and Y keys; a controller works too. rayui maps them through

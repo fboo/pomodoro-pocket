@@ -41,3 +41,23 @@ actions = { zh-CN = "开始、暂停或按下所选项" }
 button = "b"
 action = "Back to the timer, or ask to leave it"
 actions = { zh-CN = "回到计时，或退出计时" }
+
+[[controls]]
+button = "x"
+action = "Zero the digits; restore the defaults on the settings page"
+actions = { zh-CN = "分秒归零；在设置页恢复默认值" }
+
+[[controls]]
+button = "y"
+action = "Open the settings, or finish with them"
+actions = { zh-CN = "打开设置页，或完成设置" }
+
+[[controls]]
+button = "select"
+action = "Add a minute to the length shown, while the clock is idle"
+actions = { zh-CN = "空闲时给当前时长加 1 分钟" }
+
+[[controls]]
+button = "start"
+action = "Add a second to the length shown, while the clock is idle"
+actions = { zh-CN = "空闲时给当前时长加 1 秒" }
