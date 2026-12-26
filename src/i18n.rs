@@ -94,19 +94,19 @@ impl Lang {
         }
     }
 
-    /// The line over the icon once the set's last session has closed it.
     /// The reward over the dots: the tomato the set that just closed earned.
     pub fn set_won(self, n: u32) -> String {
         match self {
             Lang::En => format!("Tomato {n} earned"),
-            Lang::Zh => format!("恭喜获得第{n}个番茄"),
+            Lang::Zh => format!("获得今日第{n}个番茄"),
         }
     }
 
+    /// The line the closed set gets, over the reward the mocks put under it.
     pub fn set_closed(self) -> &'static str {
         match self {
             Lang::En => "Set complete · well done",
-            Lang::Zh => "恭喜！本组完结",
+            Lang::Zh => "恭喜！本组完成",
         }
     }
 

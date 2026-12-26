@@ -152,6 +152,9 @@ struct Pocket {
     /// middle. A push turns the fruit half a turn and keeps turning it while the
     /// stick stays out, so the pad's own arrows no longer turn it at all.
     stick: i8,
+    /// Whether a push still has the fruit going: set by the push, cleared when
+    /// the stick comes back to the middle, which squares the fruit up.
+    spin: bool,
     /// How far the page's own furniture — the countdown, the words, the
     /// capsules, the hint bar — has come in from the greeting: 0 while the fruit
     /// turns on the bare page, 1 once the page is whole.
@@ -218,8 +221,8 @@ impl Pocket {
         timer.cycle = saved.cycle.min(timer.settings.rounds);
         timer.sets = saved.sets;
         // Screenshots and scripted checks can open on a given moment:
-        // POMODORO_DEMO="focus,754,3,2,1,focus" is phase, seconds left, today,
-        // set position, running, and the phase that just ended.
+        // POMODORO_DEMO="focus,754,3,2,1,focus,6" is phase, seconds left, today,
+        // set position, running, the phase that just ended and the day's count.
         if let Ok(demo) = std::env::var("POMODORO_DEMO") {
             let parts: Vec<&str> = demo.split(',').map(str::trim).collect();
             if let Some(phase) = parts.first().and_then(|name| parse_phase(name)) {
@@ -238,6 +241,9 @@ impl Pocket {
                 }
                 if let Some(ended) = parts.get(5).and_then(|name| parse_phase(name)) {
                     timer.finished = Some(ended);
+                }
+                if let Some(sets) = parts.get(6).and_then(|v| v.parse::<u32>().ok()) {
+                    timer.sets = sets;
                 }
             }
         }
@@ -280,6 +286,7 @@ impl Pocket {
             poke: None,
             poke_tilt: 0.0,
             stick: 0,
+            spin: false,
             reveal: if entrance { 0.0 } else { 1.0 },
             intro: entrance,
             reveal_at: None,
@@ -327,6 +334,9 @@ impl Pocket {
     fn poke_off(&mut self, dir: f32, cx: &mut Cx) {
         self.poke = Some((cx.now, dir));
         self.poke_tilt = poke_angle(0.0, dir, &self.tune);
+        // The motor the kernel offers, where the board has one. A machine
+        // without one stays silent: raylib has no vibration of its own to fall
+        // back on, on the handheld's DRM build or on a desktop window alike.
         haptic::buzz(BUZZ_FOR);
     }
 
@@ -910,9 +920,7 @@ impl Pocket {
             // leaving the left button out of the pad's reach. Each pill hugs
             // the outside end of its half, and no rule is drawn under them.
             row([
-                custom(|_, _, _| {})
-                    .width(Size::Fixed(BTN_LEAD * u))
-                    .height(Size::Fixed(1.0 * u)),
+                custom(|_, _, _| {}).width(Size::Fill(1.0)).height(Size::Fixed(1.0 * u)),
                 focus_if(
                     self.button_half(lang.defaults(), false, Msg::Defaults, u, false, 6),
                     6,
@@ -945,9 +953,11 @@ impl Pocket {
                         lang.length_hint().iter().map(|line| line.to_string()).collect();
                     custom(move |p, r, _| {
                         let d = p.theme.density;
+                        let mut bottom = r.y;
                         for (i, line) in lines.iter().enumerate() {
                             let cy =
                                 r.y + (HINT_TOP + HINT_LINE / 2.0 + i as f32 * HINT_STEP) * u;
+                            bottom = cy;
                             // The ◎ sits in the font's place for it: a ring and its
                             // dot, drawn rather than shaped.
                             let cx = r.x + d.padding + HINT_MARK * u;
@@ -962,13 +972,22 @@ impl Pocket {
                                 HINT_GREY,
                             );
                         }
+                        // The build's mark ends the last footnote line, against
+                        // the same right edge the rows' values end on.
+                        p.text_right(
+                            MARK,
+                            r.right() - d.padding,
+                            bottom,
+                            MARK_SIZE * u,
+                            Weight::Regular,
+                            HINT_GREY,
+                        );
                     })
                     .height(Size::Fixed(HINT_LINE * 3.0 * u))
                     .fill_width()
                 },
                 row([
-                    custom(|_, _, _| {})
-                        .width(Size::Fixed((BTN_LEAD + BTN_LEFT_W) * u)),
+                    custom(|_, _, _| {}).width(Size::Fill(1.0)),
                     round_row(&mark, ROUND_TO_TOP)
                         .width(Size::Fixed(ROUND_MARK_W * u))
                         .height(Size::Fixed(ROUND_LIFT * u)),
@@ -1492,18 +1511,28 @@ impl rayui::App for Pocket {
                     }
                 }
             }
-            if stick != 0 {
-                // The push's own kick and buzz, once; then a turn for every
-                // half turn that lands, so a held stick keeps the fruit going.
-                if self.stick == 0 {
-                    self.poke_off(stick as f32, cx);
-                    self.update(Msg::Flip(stick), cx);
-                } else if self.flip == self.flip_to {
-                    self.update(Msg::Flip(stick), cx);
-                }
-            }
         } else {
             self.nudge_held = [0.0; 2];
+        }
+        // The stick turns the fruit, and nothing else does. A push sends it on
+        // half a turn with its own kick and buzz; held out, the stick keeps
+        // moving the turn it was sent on, so the fruit goes round without
+        // stopping between one half turn and the next; let go, it runs on to
+        // the face it is nearest and comes to rest square.
+        if home && stick != 0 {
+            if self.stick == 0 {
+                self.poke_off(stick as f32, cx);
+                self.update(Msg::Flip(stick), cx);
+                self.spin = true;
+            } else if self.spin {
+                self.flip_to += stick as f32 * SPIN_RATE * step as f32;
+                changed = true;
+            }
+        } else if self.spin {
+            self.spin = false;
+            let half = std::f32::consts::PI;
+            self.flip_to = (self.flip_to / half).round() * half;
+            changed = true;
         }
         self.stick = stick;
         // The press is over: from here START is the done key on the page it
@@ -2000,6 +2029,10 @@ const ENTRANCE_HOLD: f64 = 1.0;
 /// How long an arrow is held before it repeats, and how often after that: the
 /// pad's own beat, so a held arrow turns the fruit as it always has.
 const STICK: f32 = 0.55;
+/// How fast a held stick carries the fruit round, in radians a second: a little
+/// over half a turn, so a held push reads as one long turn and not as a run of
+/// half turns with a pause between them.
+const SPIN_RATE: f32 = 3.4;
 const KEY_REPEAT_DELAY: f32 = 0.38;
 const KEY_REPEAT_EVERY: f32 = 0.075;
 /// How long the page's own furniture takes to come in behind the greeting.
@@ -2170,20 +2203,16 @@ const TITLE_SIZE: f32 = 35.0;
 /// The corner title, kept as the word and its place but not drawn: the drawings
 /// of this round leave the top left empty. Turn it back on to show it again.
 const TITLE_SHOWN: bool = false;
-/// The phase's icon, its word under it and the line over it.
+/// The phase's icon and its word under it.
 const ICON_X: f32 = 61.0;
 const ICON_Y: f32 = 204.0;
 const ICON_SIZE: f32 = 65.0;
 const PHASE_X: f32 = 61.0;
 const PHASE_CY: f32 = 292.0;
 const PHASE_SIZE: f32 = 35.0;
-const HINT_X: f32 = 61.0;
-const HINT_CY: f32 = 107.0;
-const HINT_SIZE: f32 = 35.0;
-/// The fruit's own left edge at the hint line's height: the line stops before
-/// it, so a long line shrinks rather than run onto the red.
-const HINT_ROOM: f32 = 312.0;
-/// A notice is longer than a hint, so it may run a little further right.
+/// The words at the bottom left, at the size the mocks set them: a touch under
+/// the phase's own word, in the cream strip the fruit leaves.
+const WON_TEXT: f32 = 28.0;
 /// The countdown's ink box, which its own glyphs are placed on: left of the
 /// fruit, its middle a little above the hub. Every glyph is 65 tall, each digit
 /// 30 wide and the colon 14, 3 clear between one and the next — so a digit steps
@@ -2449,11 +2478,17 @@ fn flash_at(since: f32) -> f32 {
     shown
 }
 
-/// The SELECT key's word on the hint bar. Rayui letters Start and X from an
+/// The digit keys' words on the hint bar. Rayui letters Start and X from an
 /// element's bindings and reads no arrows of its own, so the two digit keys are
-/// put on the bar here, in the bar's own size, pills and colours, and to the
-/// left of the words the framework draws: the mocks put the digit keys first,
-/// then the back and the select.
+/// put on the bar here, in the bar's own size, rounds and colours, to the left of
+/// the words the framework draws: the mocks put the digit keys first, then the
+/// back and the select.
+///
+/// The bar is walked from the right edge one word behind another, and the walk
+/// is the framework's own: a word's box, eight clear of its round, then the
+/// round, then twenty-eight clear of the next word. Taking the same step here
+/// leaves the arrows' gap from the words the framework drew the same as the gap
+/// between those words, which is what the mocks draw.
 fn draw_digit_hints(
     p: &mut Painter,
     keys: &[(&str, String); 2],
@@ -2463,29 +2498,72 @@ fn draw_digit_hints(
 ) {
     let (size, radius, gap) = (23.0, 14.0, 28.0);
     let cy = p.h - p.theme.density.bottom_bar / 2.0;
-    let width = |p: &mut Painter, glyph: &str| {
-        if glyph.chars().count() == 1 {
-            radius * 2.0
-        } else {
-            icons::pill_width(p, glyph, radius * 2.0)
-        }
-    };
-    // The bar walks its words from the right edge, one behind the other: A,
-    // then B, then X. Measured the same way here, the walk ends where the left
-    // arrow's word is to begin; the arrows are walked back from there, the
-    // right one first so the left one lands first on the bar.
+    // The right edge the next word ends on, moved back over the words the
+    // framework drew: the arrows begin where those words leave off.
     let mut x = p.w - p.theme.density.margin;
     for (glyph, text) in words {
-        let gw = width(p, glyph);
-        x -= p.measure(text, size, Weight::Regular) + 8.0 + gw + gap;
+        x -= p.measure(text, size, Weight::Regular) + 8.0 + glyph_width(p, glyph, radius) + gap;
     }
     for (glyph, text) in keys.iter().rev() {
-        let gw = width(p, glyph);
+        let gw = glyph_width(p, glyph, radius);
         let lw = p.measure(text, size, Weight::Regular);
-        x -= lw + 8.0 + gw + gap;
-        p.text_mid(text, x + gw + 8.0, cy, size, Weight::Regular, ink);
-        icons::pill_glyph(p, glyph, x + gw / 2.0, cy, radius * 2.0, ink, paper);
+        // The word ends where the walk left off, its round eight to its left,
+        // and the next word twenty-eight clear of that round.
+        p.text_mid(text, x - lw, cy, size, Weight::Regular, ink);
+        let right = x - lw - 8.0;
+        draw_key_round(p, glyph, right - gw / 2.0, cy, gw / 2.0, ink, paper);
+        x = right - gw - gap;
     }
+}
+
+/// How wide a key's round is on the bar: a circle for a single letter, a pill
+/// for a word such as L, R or ←→.
+fn glyph_width(p: &mut Painter, glyph: &str, radius: f32) -> f32 {
+    if glyph.chars().count() == 1 {
+        radius * 2.0
+    } else {
+        icons::pill_width(p, glyph, radius * 2.0)
+    }
+}
+
+/// A key's round on the bar: the bar's own filled circle, with the arrows drawn
+/// as the mocks draw them — a thick shaft and a broad head, far bolder than the
+/// font's own arrow, which reads as a hairline at the bar's size.
+fn draw_key_round(
+    p: &mut Painter,
+    glyph: &str,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    ink: Color,
+    paper: Color,
+) {
+    p.circle(cx, cy, r, ink);
+    let dir = match glyph {
+        "←" => -1.0,
+        "→" => 1.0,
+        _ => {
+            // Anything else is a letter: the framework's own lettering, as the
+            // bar draws it.
+            p.text_center(glyph, cx, cy + r * 0.04, r * 1.35, Weight::Bold, paper);
+            return;
+        }
+    };
+    // The mock's arrow, measured off its cut: the head's base two tenths of the
+    // round behind the middle, its point six tenths out, half the round tall,
+    // and a shaft a quarter of the round thick running to the same six tenths.
+    let base = cx + dir * r * 0.2;
+    let tip = cx + dir * r * 0.6;
+    let back = cx - dir * r * 0.6;
+    p.triangle((tip, cy), (base, cy - r * 0.5), (base, cy + r * 0.5), paper);
+    p.rect(
+        base.min(back),
+        cy - r * 0.135,
+        (back - base).abs(),
+        r * 0.27,
+        0.0,
+        paper,
+    );
 }
 
 fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
@@ -2641,17 +2719,6 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     let (phase_x, phase_y) = at(PHASE_X, PHASE_CY);
     p.text_mid(&face.phase, phase_x, phase_y, PHASE_SIZE * s, Weight::Regular, skin.phase);
 
-    // The line over the icon: the set's place in a break, or the notice for a
-    // phase that just ended. It shrinks rather than run under the leaves.
-    if let Some(line) = face.notice.as_ref().or(face.hint.as_ref()) {
-        let (line_x, line_y) = at(HINT_X, HINT_CY);
-        let room = (at(HINT_ROOM, 0.0).0 - line_x - 3.0 * s).max(80.0 * s);
-        let want = HINT_SIZE * s;
-        let measured = p.measure(line, want, Weight::Regular);
-        let size = if measured > room { want * room / measured } else { want };
-        p.text_mid(line, line_x, line_y, size, Weight::Regular, HINT_INK);
-    }
-
     // The countdown, in the drawings' own digit glyphs.
     let (clock_x, clock_y) = at(CLOCK_X, CLOCK_TOP);
     draw_clock(p, &face.clock, clock_x, clock_y, s);
@@ -2666,24 +2733,33 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
         glyphs::draw(p, MARK, mark_x, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
         glyphs::draw(p, MARK, mark_x + 0.45 * s, mark_y, MARK_SIZE * s, MARK_SPACING, skin.ink);
     }
-    // The set's reward, one line over the dots when it fits and two when it
-    // does not, each sized to the cream strip the fruit leaves at its height.
+    // The page's words at the bottom left, over the dots: the line for the phase
+    // that just ended — or the long break's own line while it runs — and under
+    // it the tomato a set that just closed earned. The mocks stack them in the
+    // cream strip the fruit leaves, the last line on the dots' own step, each
+    // sized to the room it has there.
+    let mut lines: Vec<String> = Vec::new();
+    if let Some(line) = face.notice.as_ref().or(face.hint.as_ref()) {
+        lines.push(line.clone());
+    }
     if let Some(won) = face.won.as_ref() {
-        let want = PHASE_SIZE * s;
-        let one = p.measure(won, want, Weight::Regular);
-        let lines: Vec<(&str, f32)> = match split_reward(won) {
-            Some((head, tail)) if one > WON_ROOM * s => {
-                vec![(head, WON_ROOM_TOP * s), (tail, WON_ROOM * s)]
+        match split_reward(won) {
+            Some((head, tail)) if p.measure(won, WON_TEXT * s, Weight::Regular) > WON_ROOM * s => {
+                lines.push(head.to_string());
+                lines.push(tail.to_string());
             }
-            _ => vec![(won.as_str(), WON_ROOM * s)],
-        };
-        let top = lines.len() as f32 - 1.0;
-        for (index, (line, room)) in lines.iter().enumerate() {
-            let (x, cy) = at(WON_X, WON_CY - (top - index as f32) * WON_STEP);
-            let measured = p.measure(line, want, Weight::Regular);
-            let size = if measured > *room { want * *room / measured } else { want };
-            p.text_mid(line, x, cy, size, Weight::Regular, HINT_INK);
+            _ => lines.push(won.clone()),
         }
+    }
+    let bottom = lines.len().saturating_sub(1) as f32;
+    for (index, line) in lines.iter().enumerate() {
+        let last = index as f32 == bottom;
+        let (x, cy) = at(WON_X, WON_CY - (bottom - index as f32) * WON_STEP);
+        let want = WON_TEXT * s;
+        let room = if last { WON_ROOM } else { WON_ROOM_TOP } * s;
+        let measured = p.measure(line, want, Weight::Regular);
+        let size = if measured > room { want * room / measured } else { want };
+        p.text_mid(line, x, cy, size, Weight::Regular, HINT_INK);
     }
 
     for index in 0..face.rounds {

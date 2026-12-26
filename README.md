@@ -52,7 +52,7 @@ is published for it.
 | --- | --- |
 | D-pad up / down | Move between the rows, the capsules, the day/night switch and the two page links |
 | D-pad left / right | Change the value of a focused setting; on the timer, add a minute (left) or a second (right) to the length |
-| Left stick left / right | Turn the fruit half a turn the way it is pushed, again for every half turn while it stays out |
+| Left stick left / right | Turn the fruit the way it is pushed: half a turn on a tap, on and on while it stays out, stopping square when it comes back |
 | A | Press the focused button (start, pause, skip, reset, open a screen, swap the skin) |
 | X | Zero the digits; on the settings page, restore the defaults |
 | START | Open the settings, and finish with them |

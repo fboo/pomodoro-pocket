@@ -27,6 +27,11 @@ const EVIOCGNAME: libc::c_ulong = (2 << 30) | (64 << 16) | (0x45 << 8) | 0x06;
 /// The input event the motor listens for.
 const EV_FF: u16 = 0x15;
 const FF_RUMBLE: u16 = 0x50;
+
+/// `_IOC(_IOC_READ, 'E', 0x20 + ev, len)`: which events (ev 0) or which codes of
+/// one event (ev 0x15 for the force feedback ones) a device carries.
+const EVIOCGBIT_EV: libc::c_ulong = (2 << 30) | (8 << 16) | (0x45 << 8) | 0x20;
+const EVIOCGBIT_FF: libc::c_ulong = (2 << 30) | (16 << 16) | (0x45 << 8) | 0x35;
 /// How hard the light buzz hits, of 32767: a press's nudge, not a knock.
 const STRENGTH: u16 = 14000;
 
@@ -73,23 +78,32 @@ struct Motor {
 }
 
 impl Motor {
-    /// The motor's node, if this machine has one: the input device named for
-    /// the vibrator the board registers.
+    /// The motor's node, if this machine has one. Boards put the motor behind
+    /// whichever input device they like — a `pwm-vibrator` of its own on one, the
+    /// gamepad's own force feedback on another — so the node is found by what it
+    /// can do: any device taking an FF_RUMBLE effect will do, and the one named
+    /// for the vibrator is taken first when there is a choice.
     fn open() -> Option<Motor> {
+        let mut named = None;
         for n in 0..32 {
             let path = format!("/dev/input/event{n}");
             let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else { continue };
-            let name = device_name(file.as_raw_fd()).unwrap_or_default();
-            if !name.contains("vibrator") {
+            let fd = file.as_raw_fd();
+            if !takes_rumble(fd) {
                 continue;
             }
-            return Some(Motor { file, id: -1 });
+            if device_name(fd).is_some_and(|name| name.contains("vibrator")) {
+                named = Some(Motor { file, id: -1 });
+                break;
+            }
+            named = named.or(Some(Motor { file, id: -1 }));
         }
-        None
+        named
     }
 
     /// Buzzes for `ms`, re-uploading the effect so its length is this press's.
-    fn play(&mut self, ms: u16) {
+    /// Says whether the kernel took it.
+    fn play(&mut self, ms: u16) -> bool {
         let mut effect = FfEffect::rumble(ms);
         effect.raw[2..4].copy_from_slice(&self.id.to_le_bytes());
         let asked = unsafe {
@@ -99,10 +113,11 @@ impl Motor {
             // No force feedback after all: stand down for the rest of the run
             // rather than try again under every press.
             self.id = -1;
-            return;
+            return false;
         }
         self.id = effect.id();
         let _ = self.file.write_all(&play_event(self.id));
+        true
     }
 }
 
@@ -116,18 +131,34 @@ fn device_name(fd: i32) -> Option<String> {
     Some(String::from_utf8_lossy(&buf[..end]).into_owned())
 }
 
+/// Whether the device offers a rumble effect at all: the EV_FF event is in its
+/// event bits — bit 21, byte 2, the sixth bit — and FF_RUMBLE is in the file's
+/// force-feedback bits, bit 80, byte 10, the first one.
+fn takes_rumble(fd: i32) -> bool {
+    let mut events = [0u8; 8];
+    unsafe { libc::ioctl(fd, EVIOCGBIT_EV, events.as_mut_ptr()) };
+    if events[2] & 0x20 == 0 {
+        return false;
+    }
+    let mut effects = [0u8; 16];
+    unsafe { libc::ioctl(fd, EVIOCGBIT_FF, effects.as_mut_ptr()) };
+    effects[10] & 0x01 != 0
+}
+
 fn motor() -> &'static Mutex<Option<Motor>> {
     static MOTOR: OnceLock<Mutex<Option<Motor>>> = OnceLock::new();
     MOTOR.get_or_init(|| Mutex::new(Motor::open()))
 }
 
-/// Buzzes the motor for `secs` seconds, if this machine has one. Never blocks
-/// for longer than the open of a device node.
-pub fn buzz(secs: f32) {
+/// Buzzes the motor for `secs` seconds, if this machine has one, and says
+/// whether it did: a machine without one leaves the buzz to the pad's own
+/// drivers. Never blocks for longer than the open of a device node.
+pub fn buzz(secs: f32) -> bool {
     let ms = (secs * 1000.0).clamp(20.0, 2000.0) as u16;
     let mut guard = motor().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(motor) = guard.as_mut() {
-        motor.play(ms);
+    match guard.as_mut() {
+        Some(motor) => motor.play(ms),
+        None => false,
     }
 }
 
@@ -163,5 +194,17 @@ mod tests {
         assert_eq!(u16::from_le_bytes([event[16], event[17]]), EV_FF);
         assert_eq!(u16::from_le_bytes([event[18], event[19]]), 7);
         assert_eq!(i32::from_le_bytes([event[20], event[21], event[22], event[23]]), 1);
+    }
+
+    #[test]
+    fn the_probe_asks_for_the_event_bits_and_the_feedback_bits() {
+        // _IOC(_IOC_READ, 'E', 0x20, 8) and _IOC(_IOC_READ, 'E', 0x35, 16).
+        assert_eq!(EVIOCGBIT_EV, 0x8008_4520);
+        assert_eq!(EVIOCGBIT_FF, 0x8010_4535);
+        // EV_FF is bit 21 and FF_RUMBLE bit 80, where `takes_rumble` looks.
+        assert_eq!((EV_FF as usize) / 8, 2);
+        assert_eq!((EV_FF as usize) % 8, 5);
+        assert_eq!((FF_RUMBLE as usize) / 8, 10);
+        assert_eq!((FF_RUMBLE as usize) % 8, 0);
     }
 }
