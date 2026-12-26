@@ -23,9 +23,11 @@ use std::sync::{Mutex, OnceLock};
 /// `_IOW('E', 0x80, struct ff_effect)`, with the struct 48 bytes on a 64-bit
 /// build: upload an effect, and read back the id the kernel gave it.
 const EVIOCSFF: libc::c_ulong = (1 << 30) | (48 << 16) | (0x45 << 8) | 0x80;
-/// `_IOW('E', 0x81, int)`: drop an effect.
-#[allow(dead_code)]
+/// `_IOW('E', 0x81, int)`: drop an effect, with the id passed as the argument
+/// itself rather than a pointer — this is what gives a slot back.
 const EVIOCRMFF: libc::c_ulong = (1 << 30) | (4 << 16) | (0x45 << 8) | 0x81;
+/// `_IOR('E', 0x84, int)`: how many effects the device can hold at once.
+const EVIOCGEFFECTS: libc::c_ulong = (2 << 30) | (4 << 16) | (0x45 << 8) | 0x84;
 /// `_IOC(_IOC_READ, 'E', 0x06, len)`: the device's name.
 const EVIOCGNAME: libc::c_ulong = (2 << 30) | (64 << 16) | (0x45 << 8) | 0x06;
 
@@ -149,36 +151,93 @@ impl Motor {
         true
     }
 
-    /// Ends a held buzz, dropping the effect with it.
+    /// Ends a held buzz and gives its slot back.
     fn release(&mut self) -> bool {
         if self.id < 0 {
             return false;
         }
-        let _ = self.file.write_all(&stop_event(self.id));
-        self.id = -1;
+        self.erase();
         true
     }
 
+    /// Stops the effect this motor holds, if any, and drops it: the kernel only
+    /// frees a slot on `EVIOCRMFF` (or when the file closes), so a buzz that is
+    /// merely stopped leaves its slot taken for good. A held turn asks for a new
+    /// effect every time it starts, so without this each long push would eat one
+    /// of the device's slots — sixteen on this pad — until the uploads came back
+    /// `ENOSPC` and the motor went quiet for the rest of the run.
+    fn erase(&mut self) {
+        let id = self.id;
+        self.id = -1;
+        if id < 0 {
+            return;
+        }
+        let _ = self.file.write_all(&stop_event(id));
+        unsafe {
+            libc::ioctl(self.file.as_raw_fd(), EVIOCRMFF, id as libc::c_ulong);
+        }
+    }
+
+    /// Gives back every slot this file still holds, for when an upload comes
+    /// back with no room left. Effects owned by anyone else are refused by the
+    /// kernel, so this only takes back what is ours.
+    fn clear_slots(&mut self) {
+        let mut count: libc::c_int = 0;
+        let asked = unsafe {
+            libc::ioctl(
+                self.file.as_raw_fd(),
+                EVIOCGEFFECTS,
+                &mut count as *mut libc::c_int,
+            )
+        };
+        let slots = if asked >= 0 && (1..=64).contains(&count) {
+            count
+        } else {
+            16
+        };
+        for id in 0..slots {
+            unsafe {
+                libc::ioctl(self.file.as_raw_fd(), EVIOCRMFF, id as libc::c_ulong);
+            }
+        }
+        self.id = -1;
+    }
+
     /// Uploads the effect, with the id the kernel gave the last one so it is
-    /// updated in place. A node that has been re-plugged since forgets that id
-    /// (ENODEV), and then one fresh upload with −1 puts the motor back.
+    /// updated in place, and deals with the two ways that can go wrong: a node
+    /// that has been re-plugged since forgets the id (ENODEV), and a device with
+    /// every slot taken turns the upload away (ENOSPC) until the slots are given
+    /// back. Anything else means no force feedback after all, and the buzz is
+    /// dropped rather than asked for under every press.
     fn upload(&mut self, ms: u16) -> bool {
+        let err = match self.try_upload(ms) {
+            Ok(()) => return true,
+            Err(err) => err,
+        };
+        if err == libc::ENOSPC {
+            self.clear_slots();
+            return self.try_upload(ms).is_ok();
+        }
+        if self.id >= 0 {
+            self.erase();
+            return self.try_upload(ms).is_ok();
+        }
+        false
+    }
+
+    fn try_upload(&mut self, ms: u16) -> Result<(), i32> {
         let mut effect = FfEffect::rumble(ms);
         effect.raw[2..4].copy_from_slice(&self.id.to_le_bytes());
         let asked = unsafe {
             libc::ioctl(self.file.as_raw_fd(), EVIOCSFF, &mut effect as *mut FfEffect)
         };
-        if asked >= 0 {
-            self.id = effect.id();
-            return true;
+        if asked < 0 {
+            return Err(std::io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EINVAL));
         }
-        if self.id >= 0 {
-            self.id = -1;
-            return self.upload(ms);
-        }
-        // No force feedback after all: stand down rather than try again under
-        // every press.
-        false
+        self.id = effect.id();
+        Ok(())
     }
 }
 
@@ -252,6 +311,8 @@ mod tests {
         // _IOW('E', 0x80, struct ff_effect) with the struct 48 bytes long.
         assert_eq!(EVIOCSFF, 0x4030_4580);
         assert_eq!(EVIOCRMFF, 0x4004_4581);
+        // _IOR('E', 0x84, int): the slot count, read as a plain int.
+        assert_eq!(EVIOCGEFFECTS, 0x8004_4584);
     }
 
     #[test]
