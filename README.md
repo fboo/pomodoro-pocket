@@ -24,9 +24,11 @@ own component set, so colors, type and controls match the Launcher.
 - **Day and night skins**: the face wears either the daytime tomato on cream or
   the night one on black. The switch under the capsules swaps them; the choice is
   saved with the rest.
-- **SELECT** adds a minute to the length of the phase on screen and **START** a
-  second, both only while the clock is idle; hold either to keep going in steps.
-  **X** zeroes the digits to 00:00. Any other phase length follows the settings.
+- **D-pad left** adds a minute to the length of the phase on screen and
+  **right** a second, both only while the clock is idle; hold either to keep
+  going in steps, and the fruit leans ten degrees and the pad gives a short buzz
+  under each press. **X** zeroes the digits to 00:00. Any other phase length
+  follows the settings.
 - **设置 (Settings)** sets the focus length (5–60 min, steps of 5), the short
   break (1–20 min), the long break (5–45 min), how many focus sessions a set
   holds (2–8) and whether the chime plays. A change applies at once while the
@@ -48,20 +50,23 @@ is published for it.
 | Button | Does |
 | --- | --- |
 | D-pad up / down | Move between the rows, the capsules, the day/night switch and the two page links |
-| D-pad left / right | Change the value of a focused setting |
+| D-pad left / right | Change the value of a focused setting; on the timer, add a minute (left) or a second (right) to the length |
+| Left stick left / right | Turn the fruit half a turn the way it is pushed, again for every half turn while it stays out |
 | A | Press the focused button (start, pause, skip, reset, open a screen, swap the skin) |
 | X | Zero the digits; on the settings page, restore the defaults |
-| Y | Open the settings, and finish with them |
-| SELECT | Add a minute to the length on screen, while the clock is idle |
-| START | Add a second to the length on screen, while the clock stays idle |
+| START | Open the settings, and finish with them |
+| SELECT | Open the stats |
+| Y | Nothing |
 | B | Back to the timer, or ask to leave it |
 
 On the settings page X resets the four lengths to the classic pomodoro (and both
-switches to on) and Y finishes, back to the timer; both work wherever the focus is
-on that page. While a phase is counting, SELECT and START do nothing.
+switches to on) and START finishes, back to the timer; both work wherever the
+focus is on that page. While a phase is counting, the arrow keys leave the digits
+alone.
 
 On a desktop window the same actions are the arrow keys, Enter or Space,
-Escape or Backspace, and the X and Y keys; a controller works too. rayui maps them through
+Escape or Backspace, and the X, O (SELECT) and P (START) keys; a controller works
+too. rayui maps them through
 [gizlet/device-input](https://github.com/gizlet/device-input), so the player's
 own mapping and the Launcher's A/B swap apply.
 

@@ -29,8 +29,8 @@ entry = "bin/pomodoro-pocket"
 
 [[controls]]
 button = "dpad"
-action = "Move between the rows, left and right change a value"
-actions = { zh-CN = "在选项间移动，左右改变数值" }
+action = "Move the focus, and step the digits on the timer"
+actions = { zh-CN = "移动焦点；首页左右拨分秒" }
 
 [[controls]]
 button = "a"
@@ -48,16 +48,11 @@ action = "Zero the digits; restore the defaults on the settings page"
 actions = { zh-CN = "分秒归零；在设置页恢复默认值" }
 
 [[controls]]
-button = "y"
-action = "Open the settings, or finish with them"
-actions = { zh-CN = "打开设置页，或完成设置" }
-
-[[controls]]
 button = "select"
-action = "Add a minute to the length shown, while the clock is idle"
-actions = { zh-CN = "空闲时给当前时长加 1 分钟" }
+action = "Open the stats"
+actions = { zh-CN = "打开统计页" }
 
 [[controls]]
 button = "start"
-action = "Add a second to the length shown, while the clock is idle"
-actions = { zh-CN = "空闲时给当前时长加 1 秒" }
+action = "Open the settings, or finish with them"
+actions = { zh-CN = "打开设置页，或完成设置" }

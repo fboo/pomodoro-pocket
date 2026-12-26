@@ -5,6 +5,7 @@
 
 mod chime;
 mod glyphs;
+mod haptic;
 mod i18n;
 mod settings;
 mod store;
@@ -143,6 +144,14 @@ struct Pocket {
     sway: Option<f64>,
     /// The lean the fruit stands at this frame, in radians, from the sway.
     tilt: f32,
+    /// The lean a press of left or right gives the fruit, in radians, and when
+    /// that lean began and which way it went.
+    poke: Option<(f64, f32)>,
+    poke_tilt: f32,
+    /// Which way the stick is pushed this frame: −1 left, 1 right, 0 in the
+    /// middle. A push turns the fruit half a turn and keeps turning it while the
+    /// stick stays out, so the pad's own arrows no longer turn it at all.
+    stick: i8,
     /// How far the page's own furniture — the countdown, the words, the
     /// capsules, the hint bar — has come in from the greeting: 0 while the fruit
     /// turns on the bare page, 1 once the page is whole.
@@ -172,10 +181,6 @@ struct Pocket {
     /// The pad's own buttons held a frame ago, in the order left, right, X, Y,
     /// L3, select, start, so a press acts once.
     keys: [bool; 7],
-    /// How long each arrow has been held, and when its next repeat falls, so
-    /// holding one turns the fruit on the pad's own beat.
-    key_held: [f32; 2],
-    key_next: [f32; 2],
     /// The same for the minute and the second key, which step the digits while
     /// held: minutes first, then seconds.
     nudge_held: [f32; 2],
@@ -272,6 +277,9 @@ impl Pocket {
             parked: None,
             sway: None,
             tilt: 0.0,
+            poke: None,
+            poke_tilt: 0.0,
+            stick: 0,
             reveal: if entrance { 0.0 } else { 1.0 },
             intro: entrance,
             reveal_at: None,
@@ -287,8 +295,6 @@ impl Pocket {
             flash_now: 0.0,
             pad: Some(rayui::platform::input::Controls::new(false)),
             keys: [false; 7],
-            key_held: [0.0; 2],
-            key_next: [0.0; 2],
             nudge_held: [0.0; 2],
             nudge_next: [0.0; 2],
             sheet_key: None,
@@ -313,6 +319,14 @@ impl Pocket {
                 Rc::new(Cell::new((0.0, 0.0))),
             ],
         }
+    }
+
+    /// The kick a press of left or right gets: the fruit leans ten degrees the
+    /// way the key points and the motor gives one light buzz, half a second.
+    fn poke_off(&mut self, dir: f32, cx: &mut Cx) {
+        self.poke = Some((cx.now, dir));
+        self.poke_tilt = poke_angle(0.0, dir, &self.tune);
+        haptic::buzz(BUZZ_FOR);
     }
 
     /// Writes the tally, the set's place, the lengths and the history into the
@@ -389,6 +403,7 @@ impl Pocket {
             flip: self.flip,
             turn: self.turn,
             tilt: self.tilt,
+            poke: self.poke_tilt,
             reveal: self.reveal,
             home_ring: self.home_ring && !self.confirm_leave,
             flash: self.flash_now,
@@ -494,15 +509,10 @@ impl Pocket {
 
         let side = row([side]).justify(Justify::End).fill();
 
-        // START's word goes on the bar through the page's own scope, the way
-        // the framework reads one; X is bound on each capsule above, since the
-        // bar asks only the focused element for it. Y and the arrows stay off
-        // the pad's bindings: they are read in `tick`.
-        let mut home = stack([art, side]).fill();
-        if still {
-            home = home.on_menu(Msg::Hint, lang.add_second());
-        }
-        home.into()
+        // X is bound on each capsule above, since the bar asks only the focused
+        // element for it. START, SELECT, Y and the arrows stay off the pad's
+        // bindings: they are read in `tick`.
+        stack([art, side]).fill().into()
     }
 
     /// The index of a settings row's arrow record.
@@ -561,7 +571,7 @@ impl Pocket {
             .on_adjust(move |d| Msg::Adjust(field, d))
             .on_press(Msg::Step(field))
             .on_secondary(Msg::Defaults, lang.defaults())
-            .on_tertiary(Msg::BackToTimer, lang.done())
+            .on_menu(Msg::BackToTimer, lang.done())
     }
 
     /// The swing's numbers as a column of rows, standing where the capsules
@@ -711,7 +721,7 @@ impl Pocket {
         .width(Size::Fill(1.0))
         .on_press(Msg::Adjust(field, 1))
         .on_secondary(Msg::Defaults, lang.defaults())
-        .on_tertiary(Msg::BackToTimer, lang.done())
+        .on_menu(Msg::BackToTimer, lang.done())
     }
 
     /// One half of the buttons' line: the pill, outlined or filled, hugging
@@ -777,7 +787,7 @@ impl Pocket {
         .width(Size::Fixed(if right { BTN_RIGHT_W } else { BTN_LEFT_W } * u))
         .on_press(msg)
         .on_secondary(Msg::Defaults, lang.defaults())
-        .on_tertiary(Msg::BackToTimer, lang.done())
+        .on_menu(Msg::BackToTimer, lang.done())
     }
 
     fn lengths_page(&self) -> Element<Msg> {
@@ -1196,26 +1206,28 @@ impl rayui::App for Pocket {
             page = page.overlay(Some(self.tune_side(viewport().0 / 1024.0)));
         }
         if self.screen == Screen::Timer && !self.timer.running && !self.confirm_leave && !self.tuning {
-            // SELECT has no binding of rayui's own — the framework reads it for
-            // nobody — so the third digit key is lettered on the bar here, in
-            // the bar's own size, pill and colours.
+            // The arrows are the digit keys now, and the framework has one word
+            // for its whole Adjust pair: the two are lettered on the bar here, in
+            // the bar's own size, pills and colours.
             let skin = skin_of(self.night);
             let ink = alpha(skin.ink, self.reveal);
             let paper = skin.page;
-            let label = lang.add_minute().to_string();
+            let keys = [
+                ("←", lang.add_minute().to_string()),
+                ("→", lang.add_second().to_string()),
+            ];
             let strings = rayui::shell::Strings::current();
             let swap = self.swap_ab;
-            // The framework's own words for the four it draws, so SELECT's word
-            // stands in their line: the letters follow the Launcher's A/B, and
-            // X and START say what this app's own bindings say.
+            // The framework's own words for the three it draws, so the arrows'
+            // stand in their line: the letters follow the Launcher's A/B, and X
+            // says what this app's own binding says.
             let words = [
-                (rayui::shell::Glyph::Activate.text(swap), strings.select),
-                (rayui::shell::Glyph::Back.text(swap), strings.back),
-                (rayui::shell::Glyph::Secondary.text(swap), lang.zero_digits()),
-                (rayui::shell::Glyph::Menu.text(swap), lang.add_second()),
+                (rayui::shell::Glyph::Activate.text(swap), strings.select.to_string()),
+                (rayui::shell::Glyph::Back.text(swap), strings.back.to_string()),
+                (rayui::shell::Glyph::Secondary.text(swap), lang.zero_digits().to_string()),
             ];
             page = page.overlay(Some(
-                custom(move |p, _r, _s| draw_select_hint(p, &label, words, ink, paper)).fill(),
+                custom(move |p, _r, _s| draw_digit_hints(p, &keys, &words, ink, paper)).fill(),
             ));
         }
         if self.confirm_leave && self.screen == Screen::Timer {
@@ -1405,6 +1417,7 @@ impl rayui::App for Pocket {
         // same read: no page key is bound for them, as rayui has none for L3 and
         // a bound key would put a word on the bar.
         let mut held = [false; 7];
+        let mut stick = 0i8;
         if let Some(pad) = self.pad.as_mut() {
             let raw = pad.read_raw(cx.now);
             let mut all = raw.pad;
@@ -1419,12 +1432,10 @@ impl rayui::App for Pocket {
                 Button::Start,
             ]
             .map(|b| all.down(b));
-            // A stick counts as the arrow it is pushed to, as rayui reads one:
-            // past `STICK` on its own axis, which is what makes the fruit turn
-            // under the stick as it does under the d-pad.
+            // The stick is read on its own: past `STICK` on its own axis, it is
+            // pushed that way, and it is the only thing that turns the fruit.
             let lx = all.axes[0];
-            held[0] |= lx < -STICK;
-            held[1] |= lx > STICK;
+            stick = if lx < -STICK { -1 } else if lx > STICK { 1 } else { 0 };
         }
         {
             // Two roads to the same button: the handheld's own pad, which
@@ -1439,48 +1450,38 @@ impl rayui::App for Pocket {
             }
             self.l3 = l3;
         }
-        // The home page's own shortcuts, none of them on the hint bar: Y opens
-        // the sheet, X puts the digits back to 00:00, the arrows turn the fruit
-        // half a turn the way they were pressed, and SELECT and START step the
-        // digits up while the timer stands still. The arrows keep the pad's held
-        // repeats, and so do the two stepping keys.
+        // The home page's own shortcuts, none of them on the hint bar: START
+        // opens the settings, SELECT the week, X puts the digits back to 00:00,
+        // and the d-pad's left and right step the digits — the minutes on the
+        // left, the seconds on the right, as the two keys before them did. The
+        // arrows keep the pad's held repeats. The stick, not the arrows, turns
+        // the fruit: a push sends it half a turn and another follows while the
+        // stick stays out, until it comes back to the middle.
         let home = self.screen == Screen::Timer && !self.confirm_leave && !self.tuning;
-        self.turn = if home { [held[0], held[1]] } else { [false, false] };
+        self.turn = if home { [held[0] || stick < 0, held[1] || stick > 0] } else { [false, false] };
         if home {
-            if held[3] && !self.keys[3] {
+            if held[6] && !self.keys[6] {
                 self.sheet_key = Some(cx.now);
                 self.update(Msg::OpenLengths, cx);
+            }
+            if held[5] && !self.keys[5] {
+                self.update(Msg::OpenWeek, cx);
             }
             if held[2] && !self.keys[2] {
                 self.update(Msg::Zero, cx);
             }
-            for (i, dir) in [-1i8, 1].into_iter().enumerate() {
-                if !held[i] {
-                    self.key_held[i] = 0.0;
+            // The digits step only while the timer stands still; the poke and the
+            // buzz belong to the step, so they wait for it too.
+            let still = !self.timer.running;
+            for (i, by) in [60u64, 1].into_iter().enumerate() {
+                if !held[i] || !still {
+                    self.nudge_held[i] = 0.0;
                     continue;
                 }
                 if !self.keys[i] {
-                    self.key_held[i] = 0.0;
-                    self.key_next[i] = KEY_REPEAT_DELAY;
-                    self.update(Msg::Flip(dir), cx);
-                } else {
-                    self.key_held[i] += step as f32;
-                    if self.key_held[i] >= self.key_next[i] {
-                        self.key_next[i] += KEY_REPEAT_EVERY;
-                        self.update(Msg::Flip(dir), cx);
-                    }
-                }
-            }
-            // SELECT is the minute, START the second, the way the digits read.
-            for (i, by) in [60u64, 1].into_iter().enumerate() {
-                let holding = held[5 + i];
-                if !holding {
-                    self.nudge_held[i] = 0.0;
-                    continue;
-                }
-                if !self.keys[5 + i] {
                     self.nudge_held[i] = 0.0;
                     self.nudge_next[i] = KEY_REPEAT_DELAY;
+                    self.poke_off(if i == 0 { -1.0 } else { 1.0 }, cx);
                     self.update(Msg::Nudge(by), cx);
                 } else {
                     self.nudge_held[i] += step as f32;
@@ -1490,12 +1491,23 @@ impl rayui::App for Pocket {
                     }
                 }
             }
+            if stick != 0 {
+                // The push's own kick and buzz, once; then a turn for every
+                // half turn that lands, so a held stick keeps the fruit going.
+                if self.stick == 0 {
+                    self.poke_off(stick as f32, cx);
+                    self.update(Msg::Flip(stick), cx);
+                } else if self.flip == self.flip_to {
+                    self.update(Msg::Flip(stick), cx);
+                }
+            }
         } else {
-            self.key_held = [0.0; 2];
             self.nudge_held = [0.0; 2];
         }
-        // The press is over: from here Y is the done key on the sheet it opened.
-        if !held[3] {
+        self.stick = stick;
+        // The press is over: from here START is the done key on the page it
+        // opened.
+        if !held[6] {
             self.sheet_key = None;
         }
         self.keys = held;
@@ -1589,6 +1601,18 @@ impl rayui::App for Pocket {
                 self.tilt = 0.0;
             } else {
                 self.tilt = sway_angle(since, &self.tune);
+            }
+            changed = true;
+        }
+        // A press's own lean: the same spring, ten degrees the way the key
+        // points, squared again by half a second.
+        if let Some((at, dir)) = self.poke {
+            let since = (cx.now - at) as f32;
+            if since >= POKE_LAST {
+                self.poke = None;
+                self.poke_tilt = 0.0;
+            } else {
+                self.poke_tilt = poke_angle(since, dir, &self.tune);
             }
             changed = true;
         }
@@ -1920,6 +1944,8 @@ struct Face {
     turn: [bool; 2],
     /// How far the whole clock leans off upright this frame, in radians.
     tilt: f32,
+    /// The lean a press has just given it, on the same axis as the turn's.
+    poke: f32,
     /// How far the page's furniture has come in, 0 to 1.
     reveal: f32,
     /// Ring the action here: the page came home and the framework's own ring did
@@ -2010,6 +2036,12 @@ const SWAY_STILL: f32 = 0.4;
 /// another second, which reads as the picture shivering at the end of the move.
 const SWAY_FADE: f32 = 1.3;
 const SWAY_LAST: f32 = 2.0;
+/// The lean a press of left or right gives the fruit: ten degrees the way the
+/// key points, brought square over half a second by the swing's own spring.
+const POKE_FROM: f32 = 10.0;
+const POKE_LAST: f32 = 0.5;
+/// How long the motor buzzes under a press.
+const BUZZ_FOR: f32 = 0.5;
 
 /// The five numbers the swing is made of, as the tuning sheet has them: the
 /// angle it starts from, the seconds to square, the damping, and the seconds the
@@ -2316,6 +2348,21 @@ fn sway_angle(t: f32, s: &Sway) -> f32 {
     }
 }
 
+/// The lean a press gives the fruit, in radians: ten degrees the way the key
+/// pointed, squared again by half a second, on the spring the page comes home
+/// on — the same leg and damping the sheet holds, with the tail cut to the
+/// press's own half second.
+fn poke_angle(t: f32, dir: f32, tune: &Sway) -> f32 {
+    let swing = Sway {
+        from: POKE_FROM * dir,
+        leg: tune.leg,
+        damp: tune.damp,
+        fade: POKE_LAST * 0.65,
+        last: POKE_LAST,
+    };
+    sway_angle(t, &swing)
+}
+
 fn turned(p: &Painter, tex: ffi::Texture2D, cx: f32, cy: f32, w: f32, h: f32, squeeze: f32, far: f32) {
     let a = p.opacity.clamp(0.0, 1.0);
     if tex.id == 0 || w <= 0.0 || h <= 0.0 || a <= 0.0 {
@@ -2402,35 +2449,42 @@ fn flash_at(since: f32) -> f32 {
 }
 
 /// The SELECT key's word on the hint bar. Rayui letters Start and X from an
-/// element's bindings and reads SELECT for nobody, so the one key it cannot
-/// write is put on the bar here, in the bar's own size, pills and colours, and
-/// to the left of the words the framework draws: the mocks put the three digit
-/// keys first, then the back and the select.
-fn draw_select_hint(
+/// element's bindings and reads no arrows of its own, so the two digit keys are
+/// put on the bar here, in the bar's own size, pills and colours, and to the
+/// left of the words the framework draws: the mocks put the digit keys first,
+/// then the back and the select.
+fn draw_digit_hints(
     p: &mut Painter,
-    label: &str,
-    words: [(&str, &str); 4],
+    keys: &[(&str, String); 2],
+    words: &[(&str, String)],
     ink: Color,
     paper: Color,
 ) {
     let (size, radius, gap) = (23.0, 14.0, 28.0);
     let cy = p.h - p.theme.density.bottom_bar / 2.0;
-    // The bar walks its words from the right edge, one behind the other: A,
-    // then B, then X, then START. Measured the same way here, the walk ends
-    // where SELECT's label is to finish.
-    let mut x = p.w - p.theme.density.margin;
-    for (glyph, text) in words {
-        let gw = if glyph.chars().count() == 1 {
+    let width = |p: &mut Painter, glyph: &str| {
+        if glyph.chars().count() == 1 {
             radius * 2.0
         } else {
             icons::pill_width(p, glyph, radius * 2.0)
-        };
+        }
+    };
+    // The bar walks its words from the right edge, one behind the other: A,
+    // then B, then X. Measured the same way here, the walk ends where the left
+    // arrow's word is to begin; the arrows are walked back from there, the
+    // right one first so the left one lands first on the bar.
+    let mut x = p.w - p.theme.density.margin;
+    for (glyph, text) in words {
+        let gw = width(p, glyph);
         x -= p.measure(text, size, Weight::Regular) + 8.0 + gw + gap;
     }
-    let lw = p.measure(label, size, Weight::Regular);
-    p.text_mid(label, x - lw, cy, size, Weight::Regular, ink);
-    let gw = icons::pill_width(p, "SELECT", radius * 2.0);
-    icons::pill_glyph(p, "SELECT", x - lw - 8.0 - gw / 2.0, cy, radius * 2.0, ink, paper);
+    for (glyph, text) in keys.iter().rev() {
+        let gw = width(p, glyph);
+        let lw = p.measure(text, size, Weight::Regular);
+        x -= lw + 8.0 + gw + gap;
+        p.text_mid(text, x + gw + 8.0, cy, size, Weight::Regular, ink);
+        icons::pill_glyph(p, glyph, x + gw / 2.0, cy, radius * 2.0, ink, paper);
+    }
 }
 
 fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
@@ -2499,7 +2553,7 @@ fn draw_face(p: &mut Painter, _r: Rect, face: &Face) {
     // The wobble the page comes home with rides on the same axis as the turn: it
     // is a few degrees off square on the way in, and the fruit is drawn as if the
     // pad had been pressed that far.
-    let (sin, cos) = (face.flip + face.tilt).sin_cos();
+    let (sin, cos) = (face.flip + face.tilt + face.poke).sin_cos();
     let front = cos >= 0.0;
     let narrow = cos.abs();
     // Which edge is turning away: the way the turn is going. At rest there is
