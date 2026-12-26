@@ -41,6 +41,10 @@ const EVIOCGBIT_FF: libc::c_ulong = (2 << 30) | (16 << 16) | (0x45 << 8) | 0x35;
 /// own rumble uses and stays over a pwm motor's starting duty. Gizlet's own
 /// `device-input` asks for the full scale the same way (`0..=1` → `0..=65535`).
 const STRENGTH: u16 = 0xC000;
+/// How long a held buzz asks for: the longest a replay length can name, so the
+/// motor keeps going until the press ends. The kernel stops it by itself when
+/// this runs out, which no turn of the fruit lasts.
+const HOLD_MS: u16 = 60_000;
 
 /// `struct ff_effect`, kept as its own bytes so the layout is the kernel's and
 /// not the compiler's: type, id, direction, trigger, replay, then the union
@@ -72,10 +76,20 @@ impl FfEffect {
 /// `struct input_event` on a 64-bit build: the timeval the kernel ignores on a
 /// write, then type, code and value.
 fn play_event(id: i16) -> [u8; 24] {
+    ff_event(id, 1)
+}
+
+/// The same event with value 0: it stops the effect it names and drops it, so
+/// the next upload asks the kernel for a fresh id.
+fn stop_event(id: i16) -> [u8; 24] {
+    ff_event(id, 0)
+}
+
+fn ff_event(id: i16, value: i32) -> [u8; 24] {
     let mut raw = [0u8; 24];
     raw[16..18].copy_from_slice(&EV_FF.to_le_bytes());
     raw[18..20].copy_from_slice(&(id as u16).to_le_bytes());
-    raw[20..24].copy_from_slice(&1i32.to_le_bytes());
+    raw[20..24].copy_from_slice(&value.to_le_bytes());
     raw
 }
 
@@ -122,6 +136,26 @@ impl Motor {
             return false;
         }
         let _ = self.file.write_all(&play_event(self.id));
+        true
+    }
+
+    /// Starts a buzz that runs until `release`: one long effect, so the motor
+    /// stays on without a kick under every frame of a held stick.
+    fn hold(&mut self) -> bool {
+        if !self.upload(HOLD_MS) {
+            return false;
+        }
+        let _ = self.file.write_all(&play_event(self.id));
+        true
+    }
+
+    /// Ends a held buzz, dropping the effect with it.
+    fn release(&mut self) -> bool {
+        if self.id < 0 {
+            return false;
+        }
+        let _ = self.file.write_all(&stop_event(self.id));
+        self.id = -1;
         true
     }
 
@@ -189,6 +223,25 @@ pub fn buzz(secs: f32) -> bool {
     }
 }
 
+/// Starts a buzz that keeps going until `buzz_stop`, for as long as a held
+/// stick is turning the fruit. Says whether this machine's motor took it.
+pub fn buzz_hold() -> bool {
+    let mut guard = motor().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match guard.as_mut() {
+        Some(motor) => motor.hold(),
+        None => false,
+    }
+}
+
+/// Ends a held buzz. Says whether there was one to end.
+pub fn buzz_stop() -> bool {
+    let mut guard = motor().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match guard.as_mut() {
+        Some(motor) => motor.release(),
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +280,22 @@ mod tests {
         assert_eq!(u16::from_le_bytes([event[16], event[17]]), EV_FF);
         assert_eq!(u16::from_le_bytes([event[18], event[19]]), 7);
         assert_eq!(i32::from_le_bytes([event[20], event[21], event[22], event[23]]), 1);
+    }
+
+    #[test]
+    fn stopping_one_sends_the_same_event_asking_for_nothing() {
+        let event = stop_event(7);
+        assert_eq!(u16::from_le_bytes([event[16], event[17]]), EV_FF);
+        assert_eq!(u16::from_le_bytes([event[18], event[19]]), 7);
+        assert_eq!(i32::from_le_bytes([event[20], event[21], event[22], event[23]]), 0);
+    }
+
+    #[test]
+    fn a_held_buzz_asks_for_a_length_no_turn_will_outlast() {
+        let effect = FfEffect::rumble(HOLD_MS);
+        assert_eq!(u16::from_le_bytes([effect.raw[10], effect.raw[11]]), HOLD_MS);
+        // A replay length is sixteen bits of milliseconds.
+        assert!(HOLD_MS as u32 > 10_000 && HOLD_MS as u32 <= u16::MAX as u32);
     }
 
     #[test]

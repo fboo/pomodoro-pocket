@@ -155,6 +155,9 @@ struct Pocket {
     /// Whether a push still has the fruit going: set by the push, cleared when
     /// the stick comes back to the middle, which squares the fruit up.
     spin: bool,
+    /// Whether the held buzz is running with that turn, so the motor is asked
+    /// once at the start of a long push and once at its end, not every frame.
+    spin_buzz: bool,
     /// How far the page's own furniture — the countdown, the words, the
     /// capsules, the hint bar — has come in from the greeting: 0 while the fruit
     /// turns on the bare page, 1 once the page is whole.
@@ -287,6 +290,7 @@ impl Pocket {
             poke_tilt: 0.0,
             stick: 0,
             spin: false,
+            spin_buzz: false,
             reveal: if entrance { 0.0 } else { 1.0 },
             intro: entrance,
             reveal_at: None,
@@ -1528,11 +1532,25 @@ impl rayui::App for Pocket {
                 self.update(Msg::Flip(stick), cx);
                 self.spin = true;
             } else if self.spin {
+                // Held out, the turn goes on, and so does the motor with it: one
+                // long buzz at the start, ended when the stick lets go.
+                if !self.spin_buzz {
+                    self.spin_buzz = haptic::buzz_hold();
+                    if !self.spin_buzz {
+                        buzz_pad_hold(true);
+                        self.spin_buzz = true;
+                    }
+                }
                 self.flip_to += stick as f32 * SPIN_RATE * step as f32;
                 changed = true;
             }
         } else if self.spin {
             self.spin = false;
+            if self.spin_buzz {
+                self.spin_buzz = false;
+                haptic::buzz_stop();
+                buzz_pad_hold(false);
+            }
             let half = std::f32::consts::PI;
             self.flip_to = (self.flip_to / half).round() * half;
             changed = true;
@@ -2079,7 +2097,7 @@ const POKE_FROM: f32 = 10.0;
 const POKE_LAST: f32 = 0.5;
 /// How long the controller's motor buzzes under a press, and how hard the pad
 /// raylib has open is asked to rumble: both of its motors, at three quarters.
-const BUZZ_FOR: f32 = 0.5;
+const BUZZ_FOR: f32 = 0.25;
 const PAD_BUZZ: f32 = 0.75;
 
 /// The five numbers the swing is made of, as the tuning sheet has them: the
@@ -2392,6 +2410,18 @@ fn buzz_pad(secs: f32) {
     unsafe {
         if ffi::IsGamepadAvailable(0) {
             ffi::SetGamepadVibration(0, PAD_BUZZ, PAD_BUZZ, secs);
+        }
+    }
+}
+
+/// The same road, held: `on` starts a buzz long enough for any turn, and `off`
+/// asks for none, which stops it. A no-op on the desktop backends raylib builds.
+fn buzz_pad_hold(on: bool) {
+    unsafe {
+        if ffi::IsGamepadAvailable(0) {
+            let secs = if on { 60.0 } else { 0.0 };
+            let level = if on { PAD_BUZZ } else { 0.0 };
+            ffi::SetGamepadVibration(0, level, level, secs);
         }
     }
 }
