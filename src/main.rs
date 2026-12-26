@@ -322,7 +322,8 @@ impl Pocket {
     }
 
     /// The kick a press of left or right gets: the fruit leans ten degrees the
-    /// way the key points and the motor gives one light buzz, half a second.
+    /// way the key points and the controller's motor gives one light buzz, half a
+    /// second.
     fn poke_off(&mut self, dir: f32, cx: &mut Cx) {
         self.poke = Some((cx.now, dir));
         self.poke_tilt = poke_angle(0.0, dir, &self.tune);
@@ -2040,7 +2041,7 @@ const SWAY_LAST: f32 = 2.0;
 /// key points, brought square over half a second by the swing's own spring.
 const POKE_FROM: f32 = 10.0;
 const POKE_LAST: f32 = 0.5;
-/// How long the motor buzzes under a press.
+/// How long the controller's motor buzzes under a press.
 const BUZZ_FOR: f32 = 0.5;
 
 /// The five numbers the swing is made of, as the tuning sheet has them: the

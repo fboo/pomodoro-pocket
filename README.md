@@ -26,7 +26,8 @@ own component set, so colors, type and controls match the Launcher.
   saved with the rest.
 - **D-pad left** adds a minute to the length of the phase on screen and
   **right** a second, both only while the clock is idle; hold either to keep
-  going in steps, and the fruit leans ten degrees and the pad gives a short buzz
+  going in steps, and the fruit leans ten degrees and the controller rumbles for
+  half a second
   under each press. **X** zeroes the digits to 00:00. Any other phase length
   follows the settings.
 - **设置 (Settings)** sets the focus length (5–60 min, steps of 5), the short

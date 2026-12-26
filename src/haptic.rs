@@ -1,4 +1,5 @@
-//! The handheld's motor: a light buzz under a press.
+//! The controller's motor: a light buzz under a press. On the handheld the pad
+//! and its rumble motor are one, so this is the same motor the player feels.
 //!
 //! The board drives its vibration motor through a `pwm-vibrator` input device,
 //! which takes force-feedback effects like any other rumble pad: an FF_RUMBLE
