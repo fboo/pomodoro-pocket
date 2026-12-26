@@ -334,10 +334,13 @@ impl Pocket {
     fn poke_off(&mut self, dir: f32, cx: &mut Cx) {
         self.poke = Some((cx.now, dir));
         self.poke_tilt = poke_angle(0.0, dir, &self.tune);
-        // The motor the kernel offers, where the board has one. A machine
-        // without one stays silent: raylib has no vibration of its own to fall
-        // back on, on the handheld's DRM build or on a desktop window alike.
-        haptic::buzz(BUZZ_FOR);
+        // The motor the kernel offers first — the handheld's own. Where the
+        // kernel has none, the pad raylib has open is asked instead: a build
+        // linked against a raylib that implements vibration (Gizlet's handheld
+        // runtime builds its own libraylib.so) buzzes from there.
+        if !haptic::buzz(BUZZ_FOR) {
+            buzz_pad(BUZZ_FOR);
+        }
     }
 
     /// Writes the tally, the set's place, the lengths and the history into the
@@ -2074,8 +2077,10 @@ const SWAY_LAST: f32 = 2.0;
 /// key points, brought square over half a second by the swing's own spring.
 const POKE_FROM: f32 = 10.0;
 const POKE_LAST: f32 = 0.5;
-/// How long the controller's motor buzzes under a press.
+/// How long the controller's motor buzzes under a press, and how hard the pad
+/// raylib has open is asked to rumble: both of its motors, at three quarters.
 const BUZZ_FOR: f32 = 0.5;
+const PAD_BUZZ: f32 = 0.75;
 
 /// The five numbers the swing is made of, as the tuning sheet has them: the
 /// angle it starts from, the seconds to square, the damping, and the seconds the
@@ -2375,6 +2380,19 @@ fn sway_angle(t: f32, s: &Sway) -> f32 {
         0.0
     } else {
         angle.to_radians()
+    }
+}
+
+/// Buzzes the pad raylib has open, for `secs` seconds, and says nothing back:
+/// the second road to the same motor, for a build whose raylib implements
+/// vibration. rayui's own raylib leaves it a no-op for the desktop backends it
+/// builds (GLFW on macOS, DRM on the handheld's own binary), so a Mac gamepad
+/// gets nothing from here; the handheld's runtime libraylib may answer instead.
+fn buzz_pad(secs: f32) {
+    unsafe {
+        if ffi::IsGamepadAvailable(0) {
+            ffi::SetGamepadVibration(0, PAD_BUZZ, PAD_BUZZ, secs);
+        }
     }
 }
 

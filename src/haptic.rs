@@ -8,10 +8,15 @@
 //! the same way, so nothing here reimplements the pin.
 //!
 //! A machine without that device — a desktop window, a board with no motor —
-//! gets nothing: the probe finds no node and every buzz is a no-op.
+//! gets nothing: the probe finds no node and every buzz is a no-op. Gizlet's own
+//! `gizlet-device-input` (v2.2 and later) plays rumble the same way — the same
+//! `EV_FF` / `FF_RUMBLE` upload, and the same full-scale magnitudes — and it too
+//! has no path on a desktop; `rayui`'s `Controls::rumble` only reaches it from
+//! rayui v0.10 on, which this app does not use.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::AsRawFd;
 use std::sync::{Mutex, OnceLock};
 
@@ -32,8 +37,10 @@ const FF_RUMBLE: u16 = 0x50;
 /// one event (ev 0x15 for the force feedback ones) a device carries.
 const EVIOCGBIT_EV: libc::c_ulong = (2 << 30) | (8 << 16) | (0x45 << 8) | 0x20;
 const EVIOCGBIT_FF: libc::c_ulong = (2 << 30) | (16 << 16) | (0x45 << 8) | 0x35;
-/// How hard the light buzz hits, of 32767: a press's nudge, not a knock.
-const STRENGTH: u16 = 14000;
+/// How hard the buzz hits, of 65535: three quarters, which is the nudge the pad's
+/// own rumble uses and stays over a pwm motor's starting duty. Gizlet's own
+/// `device-input` asks for the full scale the same way (`0..=1` → `0..=65535`).
+const STRENGTH: u16 = 0xC000;
 
 /// `struct ff_effect`, kept as its own bytes so the layout is the kernel's and
 /// not the compiler's: type, id, direction, trigger, replay, then the union
@@ -87,7 +94,14 @@ impl Motor {
         let mut named = None;
         for n in 0..32 {
             let path = format!("/dev/input/event{n}");
-            let Ok(file) = OpenOptions::new().read(true).write(true).open(&path) else { continue };
+            let Ok(file) = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+                .open(&path)
+            else {
+                continue;
+            };
             let fd = file.as_raw_fd();
             if !takes_rumble(fd) {
                 continue;
@@ -104,20 +118,33 @@ impl Motor {
     /// Buzzes for `ms`, re-uploading the effect so its length is this press's.
     /// Says whether the kernel took it.
     fn play(&mut self, ms: u16) -> bool {
+        if !self.upload(ms) {
+            return false;
+        }
+        let _ = self.file.write_all(&play_event(self.id));
+        true
+    }
+
+    /// Uploads the effect, with the id the kernel gave the last one so it is
+    /// updated in place. A node that has been re-plugged since forgets that id
+    /// (ENODEV), and then one fresh upload with −1 puts the motor back.
+    fn upload(&mut self, ms: u16) -> bool {
         let mut effect = FfEffect::rumble(ms);
         effect.raw[2..4].copy_from_slice(&self.id.to_le_bytes());
         let asked = unsafe {
             libc::ioctl(self.file.as_raw_fd(), EVIOCSFF, &mut effect as *mut FfEffect)
         };
-        if asked < 0 {
-            // No force feedback after all: stand down for the rest of the run
-            // rather than try again under every press.
-            self.id = -1;
-            return false;
+        if asked >= 0 {
+            self.id = effect.id();
+            return true;
         }
-        self.id = effect.id();
-        let _ = self.file.write_all(&play_event(self.id));
-        true
+        if self.id >= 0 {
+            self.id = -1;
+            return self.upload(ms);
+        }
+        // No force feedback after all: stand down rather than try again under
+        // every press.
+        false
     }
 }
 
@@ -172,6 +199,12 @@ mod tests {
         // _IOW('E', 0x80, struct ff_effect) with the struct 48 bytes long.
         assert_eq!(EVIOCSFF, 0x4030_4580);
         assert_eq!(EVIOCRMFF, 0x4004_4581);
+    }
+
+    #[test]
+    fn the_buzz_is_asked_at_three_quarters_of_full_scale() {
+        assert_eq!(STRENGTH, 0xC000);
+        assert!(STRENGTH > 0x8000 && STRENGTH < 0xFFFF);
     }
 
     #[test]

@@ -126,8 +126,12 @@ v0.3.5（2026-12-26，当前版本）
   · 手柄震动走 /dev/input 的 FF_RUMBLE：不再按设备名字猜节点，改成逐个探测
     event0…event31 的能力位（EV_FF + FF_RUMBLE），名字含 vibrator 的优先，否则取第一个
     能收 FF_RUMBLE 的节点（掌机上 event0 是 pwm-vibrator，event4 是没有 FF 位的手柄
-    节点）。raylib 自带的 SetGamepadVibration 在掌机 DRM 构建与 macOS 上都是空实现，
-    因此不再作为回退通道；机器上没有 FF 节点时按左右键就是静音的。
+    节点）。震动力度取满量程 65535 的 3/4（0xC000，原来只有 14000≈21%，可能低于 pwm
+    马达的启动占空比）；效果 id 失效（ENODEV）会清掉重传一次。
+  · 内核没有 FF 节点时改问 raylib 已打开的手柄：SetGamepadVibration(gamepad 0, 0.75,
+    0.75, 半秒)。这条通道只在“链接了一份实现了震动的 raylib”时才有用——掌机 runtime 的
+    libraylib.so 是 Gizlet 自己编的，可能实现了；桌面自编的 raylib 在 GLFW 后端里把它写成
+    空实现，所以电脑上按左右键仍然不会震。
   · 首页底栏五组提示的间距按框架自身的步进重算（每组之间统一 31px），左右箭头不再用
     字体里的细箭头，改成实心圆 + 粗白箭头（几何按切图 ICO-按钮-左/右 量：杆厚 0.27r、
     头高 0.5r、箭尖在 0.6r）。
@@ -291,6 +295,10 @@ v0.3.5（2026-12-26，当前版本）
 · 摇杆与十字键的阈值取 0.55；若玩家在映射里把死区调到更大，翻面会比焦点移动先触发。
 · 长按十字键左右超过 0.38 秒会按节奏连续加数值（与历史上“按住连续加”一致）；
   摇杆翻面按住期间连续转，回中即停并停正到 180° 的整倍数。
-· 桌面窗口没有震动：raylib 在 macOS（GLFW）和掌机 DRM 构建里都把 SetGamepadVibration
-  写成空实现；震动只走掌机的 /dev/input FF_RUMBLE 节点，机器上没有这样的节点就静音。
+· 桌面窗口没有震动，且没有便宜的解法：raylib 6.0 的 GLFW 与 DRM 后端都把
+  SetGamepadVibration 写成空实现；它唯一实现了震动的 SDL 后端要 SDL3（本机是
+  sdl2-compat，API 是 SDL2），而且 rayui 自己直接调 GLFW（链接时会出现 glfwInitHint
+  未定义），桌面后端换不过去。Gizlet 官方的 device-input v2.2 也只在 linux/evdev 与
+  emscripten 上给震动，桌面同样没有路径；rayui 要到 v0.10.1 才有 Controls::rumble，
+  本工程钉在 v0.5.1 / device-input v2.0.0（v2.0.0 源码里没有 rumble）。
   2026-12-26 在 .225（RK3326）上仍未测到震动，需要确认那块板子是否暴露了 FF 节点。
