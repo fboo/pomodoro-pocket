@@ -1571,6 +1571,11 @@ impl rayui::App for Pocket {
                 self.greet = false;
                 self.flip_at = None;
                 self.flip_to = std::f32::consts::TAU;
+                // The greeting's turn gets the motor's own half second, so the
+                // fruit arriving on its front is felt as well as seen.
+                if !haptic::buzz(INTRO_BUZZ) {
+                    buzz_pad(INTRO_BUZZ);
+                }
             }
             changed = true;
         }
@@ -2047,6 +2052,9 @@ const ARROWS_H: f32 = 100.0;
 const FLIP_SPEED: f32 = 2.5;
 /// How long the first page holds the fruit's back before it turns it round.
 const ENTRANCE_HOLD: f64 = 1.0;
+/// How long the greeting's turn buzzes the motor: half a second under a turn of
+/// about a second, so the buzz sits inside the move rather than outlasting it.
+const INTRO_BUZZ: f32 = 0.5;
 /// How long an arrow is held before it repeats, and how often after that: the
 /// pad's own beat, so a held arrow turns the fruit as it always has.
 const STICK: f32 = 0.55;

@@ -10,7 +10,8 @@
 | Droid Sans Fallback | bundled by rayui | Apache License 2.0 | `licenses/DroidSansFallback-LICENSE.txt` |
 | Gizlet Sans | supplied by Gizlet OS at run time, not shipped | — | — |
 | `scripts/pack.py`, `scripts/zig-cc`, the `package.sh` device path | adapted from gizlet/overeaten | MIT, Copyright (c) 2026 gizlet | this table |
-| `store/icon.png`, `store/cover.png` | drawn for this project | same as the project (MIT) | — |
+| `store/icon.png` and `store/cover.jpg` | drawn for this project | same as the project (MIT) | — |
+| `store/cover-tomato.py`, the script that lays the icon's tomato into the cover's screen | written for this project | same as the project (MIT) | — |
 | `assets/tomato_face_day.png` and `assets/tomato_back_day.png`, the fruit by day, front and back, its twelve marks included; `assets/tomato_face_night.png` and `assets/tomato_back_night.png`, the same by night | drawn for this project, embedded in the program | same as the project (MIT) | — |
 | `assets/arrows_horizontal.png`, the chevrons the action sits between | drawn for this project, embedded in the program | same as the project (MIT) | — |
 | `assets/tomato_shadow.png`, the soft shadow the fruit rests on | drawn for this project, embedded in the program | same as the project (MIT) | — |
