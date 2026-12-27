@@ -7,12 +7,14 @@ mod chime;
 mod glyphs;
 mod haptic;
 mod i18n;
+mod power;
 mod settings;
 mod store;
 mod timer;
 
 use chime::Chime;
 use i18n::Lang;
+use power::Lease;
 use rayui::ffi;
 use rayui::geom::{Insets, Rect};
 use rayui::icons;
@@ -213,6 +215,10 @@ struct Pocket {
     flash: Option<f64>,
     /// How bright that flash is this frame, 0 to 1.
     flash_now: f32,
+    /// The device's power socket: a running countdown holds the handheld awake
+    /// through it, and stopping lets go, so it neither dims nor sleeps under the
+    /// timer.
+    power: Lease,
 }
 
 impl Pocket {
@@ -304,6 +310,7 @@ impl Pocket {
             break_seen: false,
             flash: None,
             flash_now: 0.0,
+            power: Lease::new(),
             pad: Some(rayui::platform::input::Controls::new(false)),
             keys: [false; 7],
             nudge_held: [0.0; 2],
@@ -1748,6 +1755,10 @@ impl rayui::App for Pocket {
             changed = true;
         }
 
+        // The handheld is held awake for exactly as long as the countdown runs:
+        // a first asking frame takes the lease, the frames after it renew it but
+        // rarely, and the frame that stops the countdown lets go at once.
+        self.power.follow(self.timer.running);
         if cx.now - self.last_day_check > 60.0 {
             self.last_day_check = cx.now;
             let key = store::today_key();

@@ -37,6 +37,10 @@ own component set, so colors, type and controls match the Launcher.
   15 and 4 sessions.
 - **统计 (Stats)** draws the last seven days as bars, today in the bright
   tomato, with this week's total and the best day.
+- **The handheld is held awake while a phase counts**: the app asks gizlet-power
+  for the `awake` lease, so the screen neither dims nor sleeps on its own, and
+  lets go when the timer pauses or a phase ends. The power key still sleeps the
+  handheld, and a battery at 3 % ends the lease as the system's guard says.
 - The tally, the lengths and a month of history are saved in the profile's save
   folder, and the tally starts again at zero on a new local day.
 - **B** asks before leaving, and pauses the countdown.
@@ -99,7 +103,8 @@ Run these from the repository root.
 seconds left, today's tally, set position, running, the phase that just ended —
 and `POMODORO_SCREEN=lengths|week` opens straight on the settings or stats page.
 That is how the screenshots and the scripted checks reach a state without waiting
-25 minutes.
+25 minutes. `GIZLET_POWER_SOCKET` points the power lease at another socket, so a
+development check can watch it on a desktop.
 
 ## Key files
 
@@ -110,6 +115,7 @@ That is how the screenshots and the scripted checks reach a state without waitin
 | `src/store.rs` | The tally, the lengths and a month of history in `GIZLET_SAVE_DIR/pomodoro-pocket.save` (format `v2`, still reading the first format), plus the local date and weekday math. |
 | `src/chime.rs` | The end-of-phase chime, synthesized into a raylib sound at the first play so no audio file ships with the app. |
 | `src/i18n.rs` | Every string, in English and Simplified Chinese, chosen by `GIZLET_LANG`. |
+| `src/power.rs` | The `awake` lease on gizlet-power's socket, held while the countdown runs and let go when it stops. Off the handheld the socket is not there and the lease stays quiet. |
 | `src/main.rs` | The screens: the countdown, the settings page, the seven-day chart, the confirm dialog. |
 | `gizlet.toml` | The Store listing and the package list. |
 | `scripts/dev.sh` | Run, build, test, package, screenshots. |
