@@ -1650,6 +1650,9 @@ const SHEET_LABEL_IN: f32 = 2.0;
 const SHEET_TEXT: f32 = 40.0;
 const SHEET_PILL_TEXT: f32 = 35.0;
 const SHEET_NOTE_SIZE: f32 = 30.0;
+/// The `V <version> @FBOO` mark in the notes' corner, drawn at the notes' own
+/// size: the player asked for it to read like the lines beside it.
+const SHEET_MARK_SIZE: f32 = SHEET_NOTE_SIZE;
 const SHEET_STEP: f32 = 40.0;
 /// The arrows either side of a number: their size, where the pair stands from
 /// the column's right edge, and how strong the grey they are drawn in is.
@@ -2873,10 +2876,10 @@ fn draw_row_plate(p: &mut Painter, r: Rect, u: f32, s: &States) {
     } else {
         let left = r.x + SHEET_LEFT * u;
         let right = r.right() - SHEET_RIGHT * u;
-        // Snapped to a whole pixel: a rule drawn at a fractional y covers two
-        // rows at half strength, and the design's line is one pixel.
-        let y = (r.bottom() - 1.0).round();
-        p.rect(left, y, (right - left).max(0.0), 1.0, 0.0, alpha(c.outline, 0.6));
+        // Two rows, snapped to whole pixels: a rule drawn at a fractional y
+        // covers an extra row at half strength instead of standing two deep.
+        let y = (r.bottom() - 2.0).round() + 0.5;
+        p.rect(left, y, (right - left).max(0.0), 2.0, 0.0, alpha(c.outline, 0.6));
     }
 }
 
@@ -2981,7 +2984,7 @@ fn draw_sheet_notes(p: &mut Painter, r: Rect, lines: &[String], u: f32) {
     let left = r.x + SHEET_LEFT * u;
     let right = r.right() - SHEET_RIGHT * u;
     let want = SHEET_NOTE_SIZE * u;
-    let mark = p.measure(MARK, MARK_SIZE * u, Weight::Regular);
+    let mark = p.measure(MARK, SHEET_MARK_SIZE * u, Weight::Regular);
     let mut y = r.y + SHEET_NOTE_TOP * u;
     let mut last = y;
     for (index, line) in lines.iter().enumerate() {
@@ -2999,7 +3002,7 @@ fn draw_sheet_notes(p: &mut Painter, r: Rect, lines: &[String], u: f32) {
         last = y;
         y += SHEET_STEP * u;
     }
-    p.text_right(MARK, right - 10.0 * u, last, MARK_SIZE * u, Weight::Regular, HINT_GREY);
+    p.text_right(MARK, right - 10.0 * u, last, SHEET_MARK_SIZE * u, Weight::Regular, HINT_GREY);
 }
 
 fn draw_week(
@@ -3013,16 +3016,45 @@ fn draw_week(
     let c = p.colors();
     let at = |x: f32, y: f32| (x * k, y * k);
 
-    // The card: a one-pixel frame on the page, no fill, with the trophy standing
-    // astride its top edge and the edge cut away behind it.
+    // The card: a two-pixel frame on the page, no fill, with the trophy standing
+    // astride its top edge and the edge cut away behind it. The frame is drawn
+    // edge by edge — straight bars on the pixel grid, quarter rings at the
+    // corners — because one `outline` straddles three rows at its far edge and
+    // the frame then reads thinner at the bottom than at the top.
     let (card_x, card_y) = at(WEEK_CARD_X, WEEK_CARD_Y);
-    let (card_w, card_h) = (WEEK_CARD_W * k, WEEK_CARD_H * k);
+    // Half a pixel past the whole one: a bar asked for at a whole pixel covers
+    // two rows at half strength, nudged it covers exactly two.
+    let (card_x, card_y) = (card_x.round() + 0.5, card_y.round() + 0.5);
+    let (card_w, card_h) = ((WEEK_CARD_W * k).round(), (WEEK_CARD_H * k).round());
     let radius = WEEK_CARD_R * k;
-    p.outline(card_x, card_y, card_w, card_h, radius, 1.0, WEEK_RIM);
-    // The trophy's stretch of the frame is drawn over in the page's own colour,
-    // as wide as the drawing's gap.
-    let (gap_x, gap_y) = at(WEEK_TROPHY_X - WEEK_TROPHY_GAP, WEEK_CARD_Y);
-    p.rect(gap_x, gap_y, (WEEK_TROPHY_SIZE + 2.0 * WEEK_TROPHY_GAP) * k, 1.0, 0.0, c.background_top);
+    const FRAME: f32 = 2.0;
+    let (right, bottom) = (card_x + card_w, card_y + card_h);
+    let (gap_x, gap_w) = (
+        ((WEEK_TROPHY_X - WEEK_TROPHY_GAP) * k).round() + 0.5,
+        ((WEEK_TROPHY_SIZE + 2.0 * WEEK_TROPHY_GAP) * k).round(),
+    );
+    let edges = [
+        // The top edge in two stretches, the trophy between them.
+        (card_x + radius, card_y, gap_x - card_x - radius, FRAME),
+        (gap_x + gap_w, card_y, right - radius - gap_x - gap_w, FRAME),
+        (card_x + radius, bottom - FRAME, card_w - 2.0 * radius, FRAME),
+        (card_x, card_y + radius, FRAME, card_h - 2.0 * radius),
+        (right - FRAME, card_y + radius, FRAME, card_h - 2.0 * radius),
+    ];
+    for (bx, by, bw, bh) in edges {
+        if bw > 0.0 && bh > 0.0 {
+            p.rect(bx, by, bw, bh, 0.0, WEEK_RIM);
+        }
+    }
+    let (inner, outer) = ((radius - FRAME).max(0.0), radius);
+    for (cx, cy, from, to) in [
+        (card_x + radius, card_y + radius, 180.0, 270.0),
+        (right - radius, card_y + radius, 270.0, 360.0),
+        (right - radius, bottom - radius, 0.0, 90.0),
+        (card_x + radius, bottom - radius, 90.0, 180.0),
+    ] {
+        p.ring(cx, cy, inner, outer, from, to, WEEK_RIM);
+    }
     let (trophy_x, trophy_y) = at(WEEK_TROPHY_X, WEEK_TROPHY_TOP);
     let trophy = WEEK_TROPHY_SIZE * k;
     let key = Key::new(&TROPHY, trophy, trophy, p.scale * p.dpi, 0.0, 0, Fit::Fill);
