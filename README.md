@@ -34,7 +34,9 @@ own component set, so colors, type and controls match the Launcher.
   (focus 5–60 min in steps of 5, short break 1–20, long break 5–45, sessions per
   set 2–8) and the four switches — a chime when a phase ends, a buzz from the
   controller at the same moment, a click on any new press, and turning the dial
-  over on breaks — all on to start with. The top bar and the hint bar stay put
+  over on breaks — all on to start with. Left and right change the number the
+  focus stands on, or a click on the small arrow beside it; a click anywhere else
+  on a number's row steps it up. The top bar and the hint bar stay put
   and the column between them scrolls when it outgrows the screen, the focus
   bringing each row into sight. **恢复默认** puts the numbers back to 25 / 5 / 15
   and 4 and turns all four switches on; a change applies at once while the timer

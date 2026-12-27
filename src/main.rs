@@ -108,6 +108,9 @@ struct Pocket {
     /// write it whenever one of them draws with the focus, so leaving needs no
     /// extra word from the frame.
     settings_focus: Rc<Cell<usize>>,
+    /// Where each number's row last drew its two arrows, so a click can tell
+    /// them apart: filled by the paint, read by the click.
+    arrows: [Rc<Cell<(f32, f32)>>; 4],
     /// How many times the sheet's walk has come round one of its ends. It keys
     /// the sheet, so the page is built anew when the walk steps off the last row
     /// onto the first, or off the first onto the last, and the focus starts on
@@ -337,6 +340,12 @@ impl Pocket {
             break_started: None,
             visits: 0,
             settings_focus: Rc::new(Cell::new(0)),
+            arrows: [
+                Rc::new(Cell::new((0.0, 0.0))),
+                Rc::new(Cell::new((0.0, 0.0))),
+                Rc::new(Cell::new((0.0, 0.0))),
+                Rc::new(Cell::new((0.0, 0.0))),
+            ],
             sheet_round: 0,
         }
     }
@@ -542,7 +551,18 @@ impl Pocket {
         stack([art, side]).fill().into()
     }
 
-    /// The index of a settings row's arrow record.
+    /// The index of a settings row's arrow record: the four numbers, and none
+    /// for the switches, which a click simply flips.
+    fn arrows_of(field: Field) -> Option<usize> {
+        match field {
+            Field::Focus => Some(0),
+            Field::Short => Some(1),
+            Field::Long => Some(2),
+            Field::Rounds => Some(3),
+            Field::Chime | Field::Buzz | Field::Click | Field::Flip => None,
+        }
+    }
+
     /// The place each row holds in the sheet, in the order the pad walks it:
     /// the four numbers, then the four switches.
     fn focus_index(field: Field) -> usize {
@@ -558,9 +578,10 @@ impl Pocket {
         }
     }
 
-    /// A settings row a pointer or the pad can step both ways: left and right
-    /// move the number, and a click on the row steps it up, as a click always
-    /// has. The row keeps the frame's left and right for the pad.
+    /// A settings row a pointer or the pad can step both ways: the value sits
+    /// between two arrows, and a click on either one moves the value that way,
+    /// while a click anywhere else on the row steps it up. The row keeps the
+    /// frame's left and right for the pad.
     fn value_row(
         &self,
         label: String,
@@ -569,13 +590,14 @@ impl Pocket {
         u: f32,
     ) -> Element<Msg> {
         let lang = self.lang;
+        let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
         let mark = self.settings_focus.clone();
         let idx = Self::focus_index(field);
         custom(move |p, r, s| {
             if s.focused {
                 mark.set(idx);
             }
-            draw_value_row(p, r, &label, &value, u, s)
+            draw_value_row(p, r, &label, &value, &arrows, u, s)
         })
         .height(Size::Fixed(SHEET_ROW * u))
         .fill_width()
@@ -1144,11 +1166,14 @@ impl rayui::App for Pocket {
                 }
             }
             Msg::Step(field) => {
-                // A click lands on one row: the row steps up, as a click has
-                // always worked. The arrows it used to carry are gone, so the
-                // row's number moves one way from the pointer.
+                // A click lands on one row: the arrows themselves step that
+                // way, anywhere else on the row steps up, as a click always has.
+                let dir = match Self::arrows_of(field) {
+                    Some(i) => arrow_step(mouse_x(), self.arrows[i].get()),
+                    None => 1,
+                };
                 let mut settings = self.timer.settings;
-                if settings.adjust(field, 1) {
+                if settings.adjust(field, dir) {
                     self.timer.set_settings(settings);
                 }
             }
@@ -1619,11 +1644,20 @@ const SHEET_RIGHT: f32 = 26.0;
 const SHEET_EDGE: f32 = 20.0;
 /// The name's own two pixels in from the rule's left end, as the design sets it.
 const SHEET_LABEL_IN: f32 = 2.0;
-/// The sheet's lettering: the rows, their numbers and the pill at 26.5, the
-/// footnote at 23.5, and the mark at its own size.
-const SHEET_TEXT: f32 = 26.5;
-const SHEET_NOTE_SIZE: f32 = 23.5;
+/// The sheet's lettering: the rows and their numbers at 40, the pill's own
+/// word a little under that at 35, the footnote at 30, the mark at its own
+/// size. The design's glyphs stand 28 tall in a row and 24 in a footnote.
+const SHEET_TEXT: f32 = 40.0;
+const SHEET_PILL_TEXT: f32 = 35.0;
+const SHEET_NOTE_SIZE: f32 = 30.0;
 const SHEET_STEP: f32 = 40.0;
+/// The arrows either side of a number: their size, where the pair stands from
+/// the column's right edge, and how strong the grey they are drawn in is.
+const SHEET_ARROW_W: f32 = 6.0;
+const SHEET_ARROW_H: f32 = 12.0;
+const SHEET_ARROW_IN: f32 = 144.0;
+const SHEET_ARROW_OUT: f32 = 1.0;
+const SHEET_ARROW_ALPHA: f32 = 0.3;
 /// A switch's track, its knob, and the room between its name and the track.
 const SHEET_TRACK_W: f32 = 64.0;
 const SHEET_TRACK_H: f32 = 38.0;
@@ -1635,7 +1669,7 @@ const SHEET_TRACK_GAP: f32 = 52.0;
 const SETTLE_AT_START: u8 = 90;
 /// The reset pill: its lettering's room on each side, its height, and the gap
 /// the design leaves between it and the last rule.
-const SHEET_PILL_PAD: f32 = 24.0;
+const SHEET_PILL_PAD: f32 = 20.0;
 const SHEET_PILL_H: f32 = 60.0;
 const SHEET_PILL_GAP: f32 = 41.0;
 /// The footnote: where its first line's middle sits below the pill, and how
@@ -2780,6 +2814,23 @@ fn focus_if(el: Element<Msg>, idx: usize, want: usize) -> Element<Msg> {
     }
 }
 
+/// Which way a click on a number's row steps it: on the arrow it drew on the
+/// left the number goes down, anywhere else it goes up.
+fn arrow_step(x: f32, arrows: (f32, f32)) -> i8 {
+    let (left, width) = arrows;
+    if x >= left - 6.0 && x <= left + width + 18.0 {
+        -1
+    } else {
+        1
+    }
+}
+
+/// The pointer in the layout's own units, the way a click reports itself.
+fn mouse_x() -> f32 {
+    let scale = unsafe { raylib_sys::GetScreenWidth() } as f32 / viewport().0;
+    (unsafe { raylib_sys::GetMouseX() }) as f32 / scale
+}
+
 /// Where the sheet's walk comes round to when one of its phantom rows took the
 /// focus: a step up off the first row sends it to the pill at the other end,
 /// and a step down off the pill sends it back to the first row.
@@ -2827,19 +2878,49 @@ fn draw_row_plate(p: &mut Painter, r: Rect, u: f32, s: &States) {
 }
 
 /// A number's row: its name against the column's left edge and its value in the
-/// tomato red against the column's right one, as the design sets them.
-fn draw_value_row(p: &mut Painter, r: Rect, label: &str, value: &str, u: f32, s: &States) {
+/// tomato red against the column's right one, with a small arrow on each side of
+/// the value, as the design sets them. The arrows stand at fixed places, so a
+/// value that grows or shrinks never moves an arrow under the pointer, and where
+/// they landed is written down for the click.
+fn draw_value_row(
+    p: &mut Painter,
+    r: Rect,
+    label: &str,
+    value: &str,
+    arrows: &Cell<(f32, f32)>,
+    u: f32,
+    s: &States,
+) {
     draw_row_plate(p, r, u, s);
     let c = p.colors();
     let left = r.x + SHEET_LEFT * u;
-    let right = r.right() - (SHEET_RIGHT + SHEET_EDGE) * u;
+    let column_right = r.right() - SHEET_RIGHT * u;
+    let right = column_right - SHEET_EDGE * u;
     let cy = r.cy();
     let size = SHEET_TEXT * u;
     let dim = if s.disabled { 0.5 } else { 1.0 };
-    let room = (right - left - 40.0 * u).max(40.0);
+    let (w, h) = (SHEET_ARROW_W * u, SHEET_ARROW_H * u);
+    let left_arrow = column_right - SHEET_ARROW_IN * u;
+    let right_arrow = column_right - SHEET_ARROW_OUT * u - w;
+    let room = (left_arrow - 24.0 * u - left).max(40.0);
     let shown = p.fit(label, room, size, Weight::Regular);
     p.text_mid(&shown, left + SHEET_LABEL_IN * u, cy, size, Weight::Regular, alpha(c.on_surface, dim));
     p.text_right(value, right, cy, size, Weight::Bold, alpha(c.primary, dim));
+    let seen = if s.focused || s.hovered { 1.0 } else { 0.75 };
+    let arrow_ink = alpha(c.on_surface_variant, SHEET_ARROW_ALPHA * seen * dim);
+    p.triangle(
+        (left_arrow + w, cy - h / 2.0),
+        (left_arrow + w, cy + h / 2.0),
+        (left_arrow, cy),
+        arrow_ink,
+    );
+    p.triangle(
+        (right_arrow, cy - h / 2.0),
+        (right_arrow, cy + h / 2.0),
+        (right_arrow + w, cy),
+        arrow_ink,
+    );
+    arrows.set((left_arrow, w));
 }
 
 /// A switch's row: its name on the left and its track against the column's
@@ -2870,7 +2951,7 @@ fn draw_reset_pill(p: &mut Painter, r: Rect, text: &str, u: f32, s: &States) {
     let c = p.colors();
     let right = r.right() - (SHEET_RIGHT + SHEET_EDGE) * u;
     let cy = r.cy();
-    let size = SHEET_TEXT * u;
+    let size = SHEET_PILL_TEXT * u;
     let w = (p.measure(text, size, Weight::Regular) + SHEET_PILL_PAD * 2.0 * u).max(120.0 * u);
     let h = SHEET_PILL_H * u;
     let x = right - w;
@@ -2890,18 +2971,28 @@ fn draw_reset_pill(p: &mut Painter, r: Rect, text: &str, u: f32, s: &States) {
 }
 
 /// The sheet's footnote: three lines on the design's 40 step, each with its
-/// ring and dot, and the build's mark at the end of the last one.
+/// ring and dot, and the build's mark at the end of the last one. Longer days
+/// set their line a little smaller so it stays inside the column, and the last
+/// line keeps the mark's own room clear.
 fn draw_sheet_notes(p: &mut Painter, r: Rect, lines: &[String], u: f32) {
     let left = r.x + SHEET_LEFT * u;
     let right = r.right() - SHEET_RIGHT * u;
-    let size = SHEET_NOTE_SIZE * u;
+    let want = SHEET_NOTE_SIZE * u;
+    let mark = p.measure(MARK, MARK_SIZE * u, Weight::Regular);
     let mut y = r.y + SHEET_NOTE_TOP * u;
     let mut last = y;
-    for line in lines {
+    for (index, line) in lines.iter().enumerate() {
         let cx = left + 12.0 * u;
         p.ring(cx, y, 7.2 * u, 8.8 * u, 0.0, 360.0, HINT_GREY);
         p.circle(cx, y, 2.4 * u, HINT_GREY);
-        p.text_mid(line, left + 34.0 * u, y, size, Weight::Regular, HINT_GREY);
+        let begin = left + 34.0 * u;
+        let mut room = right - 10.0 * u - begin;
+        if index + 1 == lines.len() {
+            room -= mark + 24.0 * u;
+        }
+        let width = p.measure(line, want, Weight::Regular);
+        let size = if width > room && width > 0.0 { want * room / width } else { want };
+        p.text_mid(line, begin, y, size, Weight::Regular, HINT_GREY);
         last = y;
         y += SHEET_STEP * u;
     }
@@ -3063,5 +3154,15 @@ mod tests {
         assert_eq!(round_target(ROUND_TO_LAST), Some(SHEET_RESET), "up off the first row");
         assert_eq!(round_target(ROUND_TO_TOP), Some(0), "down off the pill");
         assert_eq!(round_target(3), None, "a row's own focus asks for nothing");
+    }
+
+    #[test]
+    fn a_click_steps_a_number_the_way_the_arrow_it_lands_on_points() {
+        // The pair as the paint leaves it: the left arrow's x and its width.
+        let arrows = (798.0, 6.0);
+        assert_eq!(arrow_step(800.0, arrows), -1, "on the left arrow");
+        assert_eq!(arrow_step(804.0, arrows), -1, "on its far edge");
+        assert_eq!(arrow_step(870.0, arrows), 1, "on the number itself");
+        assert_eq!(arrow_step(938.0, arrows), 1, "on the right arrow");
     }
 }

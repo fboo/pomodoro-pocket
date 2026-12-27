@@ -63,9 +63,11 @@ path.mkdir(parents=True, exist_ok=True)
 PY
 }
 
-# 1. A fresh set, paused at the start of the first focus session.
+# 1. The first page as the player meets it: the fruit's back, a moment before it
+#    turns round. No demo, so the greeting plays, and the shot comes while the
+#    back is still held, before the page's own furniture comes in.
 seed /tmp/pomodoro-shots 0
-shot store/s1.png 45 POMODORO_DEMO="focus,1500,0,0,0," GIZLET_SAVE_DIR=/tmp/pomodoro-shots
+shot store/s1.png 20 GIZLET_SAVE_DIR=/tmp/pomodoro-shots
 # 2. Focus running, three sessions already done today.
 shot store/s2.png 45 POMODORO_DEMO="focus,754,3,3,1," GIZLET_SAVE_DIR=/tmp/pomodoro-shots
 # 3. A finished focus session after dark: the next phase waits, the tally and
@@ -76,7 +78,10 @@ shot store/s3.png 120 POMODORO_DEMO="short,300,4,3,0,focus" GIZLET_SAVE_DIR=/tmp
 #    screen, so the walk goes down to the pill: that brings the four switches,
 #    the pill, the notes and the mark into one frame.
 walk="wait:400"
-for _ in 1 2 3 4 5 6 7 8; do walk="$walk,down,wait:40"; done
+# A step every eighty frames: the sheet's own guard drops a step that comes too
+# soon after the one before it, and eight steps are what stand between the first
+# row and the pill.
+for _ in 1 2 3 4 5 6 7 8; do walk="$walk,down,wait:80"; done
 run env POMODORO_SCREEN=lengths GIZLET_SAVE_DIR=/tmp/pomodoro-shots \
     RAYUI_SCRIPT="$walk,wait:400,shot:store/s4.png,quit" \
     cargo run --locked --release --quiet
