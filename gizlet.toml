@@ -1,6 +1,6 @@
 id = "io.github.fboo.pomodoro-pocket"
 name = "Pocket Tomato"
-version = "0.3.6"
+version = "0.3.7"
 kind = "app"
 category = "app"
 subcategories = ["productivity", "utility"]
