@@ -834,6 +834,14 @@ impl rayui::App for Pocket {
         self.lang.title().into()
     }
 
+    /// rayui plays its own interface sounds — a move's tick, a confirm's two
+    /// notes, a back's falling pair — beside the chime's own key click, so the
+    /// player's「按键音效」switch has to gate them too. Otherwise turning the
+    /// click off still leaves a press heard.
+    fn sounds(&self) -> bool {
+        self.timer.settings.key_sound
+    }
+
     /// The timer sits on the fruit's red; the settings and stats pages keep
     /// the launcher's dark scheme with the tomato as their accent.
     fn theme(&self) -> Theme {
