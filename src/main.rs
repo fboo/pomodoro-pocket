@@ -1653,8 +1653,8 @@ const SHEET_NOTE_SIZE: f32 = 30.0;
 const SHEET_STEP: f32 = 40.0;
 /// The arrows either side of a number: their size, where the pair stands from
 /// the column's right edge, and how strong the grey they are drawn in is.
-const SHEET_ARROW_W: f32 = 6.0;
-const SHEET_ARROW_H: f32 = 12.0;
+const SHEET_ARROW_W: f32 = 12.0;
+const SHEET_ARROW_H: f32 = 24.0;
 const SHEET_ARROW_IN: f32 = 144.0;
 const SHEET_ARROW_OUT: f32 = 1.0;
 const SHEET_ARROW_ALPHA: f32 = 0.3;
@@ -2873,7 +2873,10 @@ fn draw_row_plate(p: &mut Painter, r: Rect, u: f32, s: &States) {
     } else {
         let left = r.x + SHEET_LEFT * u;
         let right = r.right() - SHEET_RIGHT * u;
-        p.rect(left, r.bottom() - 1.0, (right - left).max(0.0), 1.0, 0.0, alpha(c.outline, 0.6));
+        // Snapped to a whole pixel: a rule drawn at a fractional y covers two
+        // rows at half strength, and the design's line is one pixel.
+        let y = (r.bottom() - 1.0).round();
+        p.rect(left, y, (right - left).max(0.0), 1.0, 0.0, alpha(c.outline, 0.6));
     }
 }
 
@@ -3010,16 +3013,16 @@ fn draw_week(
     let c = p.colors();
     let at = |x: f32, y: f32| (x * k, y * k);
 
-    // The card, with the trophy standing astride its top edge.
+    // The card: a one-pixel frame on the page, no fill, with the trophy standing
+    // astride its top edge and the edge cut away behind it.
     let (card_x, card_y) = at(WEEK_CARD_X, WEEK_CARD_Y);
     let (card_w, card_h) = (WEEK_CARD_W * k, WEEK_CARD_H * k);
     let radius = WEEK_CARD_R * k;
-    p.rect(card_x, card_y, card_w, card_h, radius, WEEK_RIM);
-    p.rect(card_x + k, card_y + k, card_w - 2.0 * k, card_h - 2.0 * k, (radius - k).max(0.0), c.background_top);
-    // The trophy stands astride the top edge, and the edge is cut away behind
-    // it: a stretch of the card's own fill, as wide as the drawing's gap.
+    p.outline(card_x, card_y, card_w, card_h, radius, 1.0, WEEK_RIM);
+    // The trophy's stretch of the frame is drawn over in the page's own colour,
+    // as wide as the drawing's gap.
     let (gap_x, gap_y) = at(WEEK_TROPHY_X - WEEK_TROPHY_GAP, WEEK_CARD_Y);
-    p.rect(gap_x, gap_y, (WEEK_TROPHY_SIZE + 2.0 * WEEK_TROPHY_GAP) * k, k, 0.0, c.background_top);
+    p.rect(gap_x, gap_y, (WEEK_TROPHY_SIZE + 2.0 * WEEK_TROPHY_GAP) * k, 1.0, 0.0, c.background_top);
     let (trophy_x, trophy_y) = at(WEEK_TROPHY_X, WEEK_TROPHY_TOP);
     let trophy = WEEK_TROPHY_SIZE * k;
     let key = Key::new(&TROPHY, trophy, trophy, p.scale * p.dpi, 0.0, 0, Fit::Fill);
