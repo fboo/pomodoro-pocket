@@ -154,6 +154,8 @@ fn parse(text: &str, day: String) -> Saved {
             "long" => set(&mut saved.settings.long_min, parts.next()),
             "rounds" => set(&mut saved.settings.rounds, parts.next()),
             "chime" => saved.settings.chime = parts.next() != Some("0"),
+            "buzz" => saved.settings.buzz_end = parts.next() != Some("0"),
+            "click" => saved.settings.key_sound = parts.next() != Some("0"),
             "flip" => saved.settings.flip_break = parts.next() == Some("1"),
             "night" => saved.night = parts.next() == Some("1"),
             "hist" => {
@@ -210,6 +212,8 @@ pub fn save(saved: &Saved) -> std::io::Result<()> {
     text.push_str(&format!("long {}\n", s.long_min));
     text.push_str(&format!("rounds {}\n", s.rounds));
     text.push_str(&format!("chime {}\n", u8::from(s.chime)));
+    text.push_str(&format!("buzz {}\n", u8::from(s.buzz_end)));
+    text.push_str(&format!("click {}\n", u8::from(s.key_sound)));
     text.push_str(&format!("flip {}\n", u8::from(s.flip_break)));
     text.push_str(&format!("night {}\n", u8::from(saved.night)));
     for day in &saved.history {
@@ -355,6 +359,8 @@ mod tests {
             long_min: 30,
             rounds: 2,
             chime: false,
+            buzz_end: false,
+            key_sound: false,
             flip_break: true,
         };
         saved.history = vec![

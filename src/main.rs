@@ -96,9 +96,6 @@ struct Pocket {
     confirm_leave: bool,
     /// Whether the timer wears the night skin.
     night: bool,
-    /// Where each settings row last drew its two arrows, so a click can tell
-    /// them apart; filled by the paint, read by the click.
-    arrows: [Rc<Cell<(f32, f32)>>; 4],
     /// The set whose long break has been started, so its reward line stays put
     /// away from the moment the set closed.
     break_started: Option<u32>,
@@ -121,9 +118,15 @@ struct Pocket {
     flip: f32,
     flip_to: f32,
     /// How far each switch's knob has slid, 0 for off and 1 for on, eased by
-    /// the app itself since the two halves are drawn by hand.
+    /// the app itself since the rows are drawn by hand: the chime, the motor at
+    /// a phase's end, the keys' own click, and the dial's turn on a break.
     chime_t: f32,
+    buzz_t: f32,
+    click_t: f32,
     flip_t: f32,
+    /// The pad's buttons a frame ago, as bits, so the keys' click is played once
+    /// for each press and not for a button held down.
+    key_bits: u32,
     /// Whether the greeting turn is still to be played: the first page stands
     /// with the fruit's back to the player, holds it, then turns it round.
     greet: bool,
@@ -273,6 +276,8 @@ impl Pocket {
         let tune_gate = std::env::var_os("POMODORO_SWAY_TUNE").is_some();
         let tune = if tune_gate { Sway::load().unwrap_or_default() } else { Sway::default() };
         let chime_t = if timer.settings.chime { 1.0 } else { 0.0 };
+        let buzz_t = if timer.settings.buzz_end { 1.0 } else { 0.0 };
+        let click_t = if timer.settings.key_sound { 1.0 } else { 0.0 };
         let flip_t = if timer.settings.flip_break { 1.0 } else { 0.0 };
         Pocket {
             saved,
@@ -281,7 +286,10 @@ impl Pocket {
             screen,
             chime: Chime::new(),
             chime_t,
+            buzz_t,
+            click_t,
             flip_t,
+            key_bits: 0,
             last_now: 0.0,
             last_day_check: 0.0,
             flip: if entrance { std::f32::consts::PI } else { 0.0 },
@@ -300,7 +308,7 @@ impl Pocket {
             reveal: if entrance { 0.0 } else { 1.0 },
             intro: entrance,
             reveal_at: None,
-            settle: 0,
+            settle: SETTLE_AT_START,
             home_ring: false,
             tune,
             tune_gate,
@@ -330,12 +338,6 @@ impl Pocket {
             visits: 0,
             settings_focus: Rc::new(Cell::new(0)),
             sheet_round: 0,
-            arrows: [
-                Rc::new(Cell::new((0.0, 0.0))),
-                Rc::new(Cell::new((0.0, 0.0))),
-                Rc::new(Cell::new((0.0, 0.0))),
-                Rc::new(Cell::new((0.0, 0.0))),
-            ],
         }
     }
 
@@ -542,7 +544,7 @@ impl Pocket {
 
     /// The index of a settings row's arrow record.
     /// The place each row holds in the sheet, in the order the pad walks it:
-    /// the four numbers, the two switches, then the two buttons.
+    /// the four numbers, then the four switches.
     fn focus_index(field: Field) -> usize {
         match field {
             Field::Focus => 0,
@@ -550,37 +552,22 @@ impl Pocket {
             Field::Long => 2,
             Field::Rounds => 3,
             Field::Chime => 4,
-            Field::Flip => 5,
+            Field::Buzz => 5,
+            Field::Click => 6,
+            Field::Flip => 7,
         }
     }
 
-    fn arrows_of(field: Field) -> Option<usize> {
-        match field {
-            Field::Focus => Some(0),
-            Field::Short => Some(1),
-            Field::Long => Some(2),
-            Field::Rounds => Some(3),
-            Field::Chime | Field::Flip => None,
-        }
-    }
-
-    /// A settings row a pointer can step both ways: the value sits between two
-    /// arrows, and a click on either one moves the value that way, while the
-    /// row itself keeps the frame's left and right for the pad. `lift` holds the
-    /// row's rectangle back from its drawing by that many pixels, so a phantom
-    /// row can stand over it and the walk up out of it has somewhere to land;
-    /// the drawing keeps the lines the design draws.
+    /// A settings row a pointer or the pad can step both ways: left and right
+    /// move the number, and a click on the row steps it up, as a click always
+    /// has. The row keeps the frame's left and right for the pad.
     fn value_row(
         &self,
         label: String,
         value: String,
         field: Field,
-        slot: Rc<Vec<String>>,
         u: f32,
-        extra: f32,
-        lift: f32,
     ) -> Element<Msg> {
-        let arrows = self.arrows[Self::arrows_of(field).unwrap_or(0)].clone();
         let lang = self.lang;
         let mark = self.settings_focus.clone();
         let idx = Self::focus_index(field);
@@ -588,15 +575,62 @@ impl Pocket {
             if s.focused {
                 mark.set(idx);
             }
-            let drawn = Rect::new(r.x, r.y - lift * u, r.w, r.h + (extra + lift) * u);
-            draw_value_row(p, drawn, &label, &value, &slot, &arrows, s)
+            draw_value_row(p, r, &label, &value, u, s)
         })
-        .height(Size::Fixed((66.0 - extra - lift) * u))
-            .fill_width()
-            .on_adjust(move |d| Msg::Adjust(field, d))
-            .on_press(Msg::Step(field))
-            .on_secondary(Msg::Defaults, lang.defaults())
-            .on_menu(Msg::BackToTimer, lang.done())
+        .height(Size::Fixed(SHEET_ROW * u))
+        .fill_width()
+        .on_adjust(move |d| Msg::Adjust(field, d))
+        .on_press(Msg::Step(field))
+        .on_secondary(Msg::Defaults, lang.defaults())
+        .on_menu(Msg::BackToTimer, lang.done())
+    }
+
+    /// A switch's row: its label on the left, its track against the right edge
+    /// of the design's column, as the sheet draws them.
+    fn switch_row(&self, label: &str, t: f32, field: Field, u: f32) -> Element<Msg> {
+        let lang = self.lang;
+        let text = label.to_string();
+        let mark = self.settings_focus.clone();
+        let idx = Self::focus_index(field);
+        custom(move |p, r, s| {
+            if s.focused {
+                mark.set(idx);
+            }
+            draw_switch_row(p, r, &text, t, u, s)
+        })
+        .height(Size::Fixed(SHEET_ROW * u))
+        .fill_width()
+        .on_press(Msg::Adjust(field, 1))
+        .on_adjust(move |d| Msg::Adjust(field, d))
+        .on_secondary(Msg::Defaults, lang.defaults())
+        .on_menu(Msg::BackToTimer, lang.done())
+    }
+
+    /// The reset pill, outlined and standing against the right edge of the
+    /// design's column. START keeps the page's own done word, so the sheet
+    /// carries no second button.
+    fn reset_pill(&self, u: f32) -> Element<Msg> {
+        let lang = self.lang;
+        let text = lang.defaults().to_string();
+        let lines: Vec<String> = lang.length_hint().iter().map(|line| line.to_string()).collect();
+        let mark = self.settings_focus.clone();
+        let idx = SHEET_RESET;
+        // The pill and the footnotes under it are one stop: the notes say what
+        // the sheet's numbers mean and carry the build's mark, so the walk
+        // brings them into sight with the pill rather than leaving them below.
+        custom(move |p, r, s| {
+            if s.focused {
+                mark.set(idx);
+            }
+            draw_reset_pill(p, Rect::new(r.x, r.y, r.w, SHEET_PILL_H * u), &text, u, s);
+            let notes = Rect::new(r.x, r.y + SHEET_PILL_H * u, r.w, SHEET_NOTES * u);
+            draw_sheet_notes(p, notes, &lines, u);
+        })
+        .height(Size::Fixed((SHEET_PILL_H + SHEET_NOTES) * u))
+        .fill_width()
+        .on_press(Msg::Defaults)
+        .on_secondary(Msg::Defaults, lang.defaults())
+        .on_menu(Msg::BackToTimer, lang.done())
     }
 
     /// The swing's numbers as a column of rows, standing where the capsules
@@ -661,208 +695,38 @@ impl Pocket {
             .modal()
     }
 
-    /// One half of the switches' line: half a row with its label and its
-    /// switch, the pair standing sixteen apart as the design draws them. The
-    /// halves' rectangles touch, because the frame finds the pad's way by
-    /// rectangles alone and a gap counted across would outweigh the step down
-    /// to the second half; so the sixteen are taken by the highlight's own
-    /// inset, and the right half's rectangle runs two pixels longer at the
-    /// bottom — both are drawn from the line's top, so the step stays out of
-    /// sight. The line then stands a little clear of the buttons, so Down
-    /// reaches the second half before it reaches them.
-    fn switch_half(
-        &self,
-        label: &str,
-        t: f32,
-        field: Field,
-        u: f32,
-        right: bool,
-    ) -> Element<Msg> {
-        let lang = self.lang;
-        let text = label.to_string();
-        let mark = self.settings_focus.clone();
-        let idx = Self::focus_index(field);
-        custom(move |p, r, s| {
-            if s.focused {
-                mark.set(idx);
-            }
-            let c = p.colors();
-            let d = p.theme.density;
-            let radius = p.theme.shape.medium;
-            // The right half's rectangle stands two pixels lower than the left
-            // one, so Up has a step back to it; what it draws stays on the line.
-            let top = r.y - if right { 2.0 * u } else { 0.0 };
-            let area = Rect::new(r.x, top, r.w, 54.0 * u);
-            let mut block = area.grow(-7.0);
-            // A pixel off the middle side, so the two highlights stand sixteen
-            // apart and not fourteen.
-            block.w -= 1.0;
-            if right {
-                block.x += 1.0;
-            }
-            if s.focused {
-                p.rect(block.x, block.y, block.w, block.h, radius, c.surface_variant);
-                p.focus_ring(block.x, block.y, block.w, block.h, radius, s.pop);
-            } else if s.hovered || s.pressed {
-                let a = if s.pressed { 1.0 } else { 0.7 };
-                p.rect(block.x, block.y, block.w, block.h, radius, alpha(c.surface_variant, a));
-            } else {
-                // The rule runs out to the middle on each half, leaving the
-                // sixteen between them open, as the design draws it.
-                let (dx, dw) = if right {
-                    (area.x, area.w - d.padding)
-                } else {
-                    (area.x + d.padding, area.w - d.padding)
-                };
-                p.rect(dx, area.bottom() - 1.0, dw.max(0.0), 1.0, 0.0, alpha(c.outline, 0.6));
-            }
-            let cy = area.cy();
-            let (w, h) = (60.0 * u, 34.0 * u);
-            let gap = 52.0 * u;
-            let lx = area.x + d.padding;
-            let body = p.theme.text(Type::Body);
-            // Each half's label and switch hug the outside end of the line: the
-            // left pair from the left edge, the right pair from the right one,
-            // as the design draws them.
-            let text_w = p.measure(&text, body.size, body.weight);
-            let track_x = if right {
-                area.right() - d.padding - w
-            } else {
-                (lx + text_w + gap).min(area.right() - d.padding - w)
-            };
-            let room = if right { track_x - gap } else { track_x - 12.0 };
-            let label_w = (room - lx).max(40.0);
-            let label = p.fit(&text, label_w, body.size, body.weight);
-            if right {
-                p.text_right(&label, track_x - gap, cy, body.size, body.weight, c.on_surface);
-            } else {
-                p.text_mid(&label, lx, cy, body.size, body.weight, c.on_surface);
-            }
-            let off = mix(c.outline, c.on_surface_variant, 0.35);
-            p.rect(track_x, cy - h / 2.0, w, h, h / 2.0, mix(off, c.primary, t));
-            p.circle(track_x + h / 2.0 + (w - h) * t, cy, h / 2.0 - 4.0 * u, rgb(0xffffff));
-        })
-        .height(Size::Fixed(54.0 * u))
-        .width(Size::Fill(1.0))
-        .on_press(Msg::Adjust(field, 1))
-        .on_secondary(Msg::Defaults, lang.defaults())
-        .on_menu(Msg::BackToTimer, lang.done())
-    }
-
-    /// One half of the buttons' line: the pill, outlined or filled, hugging
-    /// the outside end of the half. The half's own rectangle is what the pad
-    /// walks on; the pill keeps the ring, so the focus shows on the button
-    /// itself as it always has.
-    fn button_half(
-        &self,
-        label: &str,
-        filled: bool,
-        msg: Msg,
-        u: f32,
-        right: bool,
-        idx: usize,
-    ) -> Element<Msg> {
-        let lang = self.lang;
-        let text = label.to_string();
-        let mark = self.settings_focus.clone();
-        custom(move |p, r, s| {
-            if s.focused {
-                mark.set(idx);
-            }
-            let c = p.colors();
-            let d = p.theme.density;
-            // The right button's rectangle drops the two pixels that give Up a
-            // step back to the left one; the pill it draws stays on the line.
-            let top = r.y - if right { 2.0 * u } else { 0.0 };
-            let cy = top + 27.0 * u;
-            let style = p.theme.text(Type::Label);
-            let w = (p.measure(&text, style.size, style.weight) + d.padding * 2.0)
-                .max(d.control_height * 1.6)
-                .min((PAIR_W * u - d.padding * 2.0).max(0.0));
-            let h = d.control_height;
-            // The pills hug the outside ends of the line, not the rectangles
-            // the pad walks on.
-            let x = if right {
-                r.right() - d.padding - w
-            } else {
-                r.x - BTN_LEAD * u + d.padding
-            };
-            let y = cy - h / 2.0;
-            let radius = h / 2.0;
-            if s.focused {
-                p.focus_ring(x, y, w, h, radius, s.pop);
-            }
-            let (fg, bg) = if filled { (c.on_primary, Some(c.primary)) } else { (c.primary, None) };
-            match bg {
-                Some(bg) => {
-                    p.shadow(x, y, w, h, radius, 4.0, 0.35);
-                    p.rect(x, y, w, h, radius, bg);
-                }
-                None => p.outline(x, y, w, h, radius, 2.0, c.outline),
-            }
-            let layer = p.theme.states.opacity(&States { focused: false, ..*s });
-            if layer > 0.0 {
-                p.rect(x, y, w, h, radius, alpha(fg, layer));
-            }
-            let shown = p.fit(&text, (w - h * 0.6).max(0.0), style.size, style.weight);
-            let tw = p.measure(&shown, style.size, style.weight);
-            p.text_mid(&shown, x + (w - tw) / 2.0, cy, style.size, style.weight, fg);
-        })
-        .height(Size::Fixed(54.0 * u))
-        .width(Size::Fixed(if right { BTN_RIGHT_W } else { BTN_LEFT_W } * u))
-        .on_press(msg)
-        .on_secondary(Msg::Defaults, lang.defaults())
-        .on_menu(Msg::BackToTimer, lang.done())
-    }
-
+    /// The settings sheet, after the design: eight rows on a 79 step with a
+    /// hairline under each, the reset pill against the right edge of the
+    /// column, and the footnote under it. The title and the hint bar stand
+    /// still while the column between them scrolls, so a screen shorter than
+    /// the design still reaches the last row.
     fn lengths_page(&self) -> Element<Msg> {
         let lang = self.lang;
         let s = self.timer.settings;
         let u = viewport().0 / 1024.0;
-        // The arrows sit at fixed places, so a value that grows or shrinks never
-        // moves the arrow under the pointer: the slot is as wide as the longest
-        // value the four rows can show.
-        let slot = Rc::new(vec![
-            lang.minutes(settings::FOCUS_RANGE.1),
-            lang.minutes(settings::SHORT_RANGE.1),
-            lang.minutes(settings::LONG_RANGE.1),
-            lang.sessions(settings::ROUNDS_RANGE.1),
-        ]);
         let want = self.settings_focus.get();
         let mark = self.settings_focus.clone();
         let rows = column([
             // The first row's rectangle stands a phantom row's height below its
             // drawing, and the phantom takes that strip: Up out of the first row
             // lands on it, and from it the walk comes round to the last.
-            column([
-                round_row(&mark, ROUND_TO_LAST)
-                    .height(Size::Fixed(ROUND_LIFT * u))
-                    .fill_width(),
-                focus_if(
-                    self.value_row(
-                        lang.focus_len().to_string(),
-                        lang.minutes(s.focus_min),
-                        Field::Focus,
-                        slot.clone(),
-                        u,
-                        0.0,
-                        ROUND_LIFT,
-                    ),
-                    0,
-                    want,
+            round_row(&mark, ROUND_TO_LAST).height(Size::Fixed(ROUND_LIFT * u)).fill_width(),
+            focus_if(
+                self.value_row(
+                    lang.focus_len().to_string(),
+                    lang.minutes(s.focus_min),
+                    Field::Focus,
+                    u,
                 ),
-            ])
-            .gap(0.0)
-            .fill_width(),
+                0,
+                want,
+            ),
             focus_if(
                 self.value_row(
                     lang.short_len().to_string(),
                     lang.minutes(s.short_min),
                     Field::Short,
-                    slot.clone(),
                     u,
-                    0.0,
-                    0.0,
                 ),
                 1,
                 want,
@@ -872,10 +736,7 @@ impl Pocket {
                     lang.long_len().to_string(),
                     lang.minutes(s.long_min),
                     Field::Long,
-                    slot.clone(),
                     u,
-                    0.0,
-                    0.0,
                 ),
                 2,
                 want,
@@ -885,135 +746,29 @@ impl Pocket {
                     lang.rounds_row().to_string(),
                     lang.sessions(s.rounds),
                     Field::Rounds,
-                    slot.clone(),
                     u,
-                    // The rounds row's rectangle stops ten pixels short of the
-                    // rule it draws, so Up out of the switches' line finds the
-                    // chime half before it finds this row. The gap it leaves is
-                    // put back below, so nothing moves on screen.
-                    PAIR_CLEAR,
-                    0.0,
                 ),
                 3,
                 want,
             ),
-            custom(|_, _, _| {}).height(Size::Fixed((PAIR_CLEAR - 4.0) * u)).fill_width(),
-            // Both switches share the line the design draws: two half rows
-            // sixteen apart, each of them a place of its own. The halves'
-            // rectangles still touch, since the frame finds the pad's way by
-            // rectangles alone and a gap counted across would outweigh the step
-            // down; the sixteen are taken by padding, and the right-hand half
-            // drops two pixels to give Down a step to take. The line then
-            // stands a little clear of the buttons, so Down reaches the second
-            // half before it reaches them.
-            row([
-                focus_if(
-                    self.switch_half(lang.chime_row(), self.chime_t, Field::Chime, u, false),
-                    4,
-                    want,
-                ),
-                column([
-                    custom(|_, _, _| {})
-                        .width(Size::Fixed(1.0 * u))
-                        .height(Size::Fixed(2.0 * u)),
-                    focus_if(
-                        self.switch_half(lang.flip_row(), self.flip_t, Field::Flip, u, true),
-                        5,
-                        want,
-                    ),
-                ])
-                .width(Size::Fill(1.0)),
-            ])
-            .gap(0.0)
-            .align(Align::Start)
-            .fill_width(),
-            custom(|_, _, _| {}).height(Size::Fixed(26.0 * u)).fill_width(),
-            // The buttons split the line the same way the switches do: two
-            // halves whose rectangles touch, the right one running two pixels
-            // longer, so Up and Down walk from one to the other instead of
-            // leaving the left button out of the pad's reach. Each pill hugs
-            // the outside end of its half, and no rule is drawn under them.
-            row([
-                custom(|_, _, _| {}).width(Size::Fill(1.0)).height(Size::Fixed(1.0 * u)),
-                focus_if(
-                    self.button_half(lang.defaults(), false, Msg::Defaults, u, false, 6),
-                    6,
-                    want,
-                ),
-                column([
-                    custom(|_, _, _| {})
-                        .width(Size::Fixed(1.0 * u))
-                        .height(Size::Fixed(2.0 * u)),
-                    focus_if(
-                        self.button_half(lang.done(), true, Msg::BackToTimer, u, true, 7),
-                        7,
-                        want,
-                    ),
-                ])
-                .width(Size::Fixed(BTN_RIGHT_W * u)),
-            ])
-            .gap(0.0)
-            .align(Align::Start)
-            .fill_width(),
-            // The footnote reads at 24 with 33 between its lines, its bullets
-            // lined up with the rows' labels. A phantom row lies over its top,
-            // under the last button and as wide, so Down out of that button lands
-            // on it and the walk comes round to the first row; it lies in a stack
-            // rather than in the column, so the footnote keeps the place the
-            // design gives it.
-            stack([
-                {
-                    let lines: Vec<String> =
-                        lang.length_hint().iter().map(|line| line.to_string()).collect();
-                    custom(move |p, r, _| {
-                        let d = p.theme.density;
-                        let mut bottom = r.y;
-                        for (i, line) in lines.iter().enumerate() {
-                            let cy =
-                                r.y + (HINT_TOP + HINT_LINE / 2.0 + i as f32 * HINT_STEP) * u;
-                            bottom = cy;
-                            // The ◎ sits in the font's place for it: a ring and its
-                            // dot, drawn rather than shaped.
-                            let cx = r.x + d.padding + HINT_MARK * u;
-                            p.ring(cx, cy, 7.4 * u, 9.0 * u, 0.0, 360.0, HINT_GREY);
-                            p.circle(cx, cy, 2.6 * u, HINT_GREY);
-                            p.text_mid(
-                                line,
-                                r.x + d.padding + HINT_INDENT * u,
-                                cy,
-                                HINT_TEXT * u,
-                                Weight::Regular,
-                                HINT_GREY,
-                            );
-                        }
-                        // The build's mark ends the last footnote line, against
-                        // the same right edge the rows' values end on.
-                        p.text_right(
-                            MARK,
-                            r.right() - d.padding,
-                            bottom,
-                            MARK_SIZE * u,
-                            Weight::Regular,
-                            HINT_GREY,
-                        );
-                    })
-                    .height(Size::Fixed(HINT_LINE * 3.0 * u))
-                    .fill_width()
-                },
-                row([
-                    custom(|_, _, _| {}).width(Size::Fill(1.0)),
-                    round_row(&mark, ROUND_TO_TOP)
-                        .width(Size::Fixed(ROUND_MARK_W * u))
-                        .height(Size::Fixed(ROUND_LIFT * u)),
-                ])
-                .height(Size::Fixed(ROUND_LIFT * u))
-                .gap(0.0)
-                .fill_width(),
-            ])
-            .fill_width(),
+            focus_if(self.switch_row(lang.chime_row(), self.chime_t, Field::Chime, u), 4, want),
+            focus_if(self.switch_row(lang.buzz_row(), self.buzz_t, Field::Buzz, u), 5, want),
+            focus_if(self.switch_row(lang.click_row(), self.click_t, Field::Click, u), 6, want),
+            focus_if(self.switch_row(lang.flip_row(), self.flip_t, Field::Flip, u), 7, want),
+            // The pill stands the design's 41 below the last rule, and keeps
+            // the page's own done word off itself: START finishes the sheet.
+            custom(|_, _, _| {}).height(Size::Fixed(SHEET_PILL_GAP * u)).fill_width(),
+            focus_if(self.reset_pill(u), SHEET_RESET, want),
+            // The last phantom lies just under the pill, so Down out of it
+            // lands on the phantom and the walk comes round to the first row.
+            round_row(&mark, ROUND_TO_TOP).height(Size::Fixed(ROUND_LIFT * u)).fill_width(),
         ])
-        .gap(4.0)
-        .fill_width();
+        .gap(0.0)
+        .fill_width()
+        // The column between the two bars is what scrolls: the bars keep their
+        // places and the focus brings the row it lands on into sight.
+        .scroll()
+        .fill();
         rows.into()
     }
 
@@ -1389,14 +1144,11 @@ impl rayui::App for Pocket {
                 }
             }
             Msg::Step(field) => {
-                // A click lands on one row: the arrows themselves step that
-                // way, anywhere else on the row steps up, as a click always has.
-                let dir = match Self::arrows_of(field) {
-                    Some(i) => arrow_step(mouse_x(), self.arrows[i].get()),
-                    None => 1,
-                };
+                // A click lands on one row: the row steps up, as a click has
+                // always worked. The arrows it used to carry are gone, so the
+                // row's number moves one way from the pointer.
                 let mut settings = self.timer.settings;
-                if settings.adjust(field, dir) {
+                if settings.adjust(field, 1) {
                     self.timer.set_settings(settings);
                 }
             }
@@ -1418,11 +1170,7 @@ impl rayui::App for Pocket {
         // phantom row there, which marked itself as it drew with the focus. The
         // page is built anew with the other end in hand, and the focus starts
         // there — the same way the sheet comes up on the row it was left on.
-        let round_end = match self.settings_focus.get() {
-            ROUND_TO_LAST => Some(7),
-            ROUND_TO_TOP => Some(0),
-            _ => None,
-        };
+        let round_end = round_target(self.settings_focus.get());
         if let Some(end) = round_end {
             self.settings_focus.set(end);
             self.sheet_round = self.sheet_round.wrapping_add(1);
@@ -1431,11 +1179,13 @@ impl rayui::App for Pocket {
             self.settle = 40;
             changed = true;
         }
-        // The two settings switches slide their knobs over about a tenth of a
-        // second; the halves are drawn by hand, so the app eases them itself.
+        // The settings switches slide their knobs over about a tenth of a
+        // second; the rows are drawn by hand, so the app eases them itself.
         let ease = 1.0 - (-step * 18.0_f64).exp() as f32;
         for (now, want) in [
             (&mut self.chime_t, self.timer.settings.chime),
+            (&mut self.buzz_t, self.timer.settings.buzz_end),
+            (&mut self.click_t, self.timer.settings.key_sound),
             (&mut self.flip_t, self.timer.settings.flip_break),
         ] {
             let goal = if want { 1.0 } else { 0.0 };
@@ -1452,10 +1202,23 @@ impl rayui::App for Pocket {
         // a bound key would put a word on the bar.
         let mut held = [false; 7];
         let mut stick = 0i8;
+        let mut fresh = 0u32;
         if let Some(pad) = self.pad.as_mut() {
             let raw = pad.read_raw(cx.now);
             let mut all = raw.pad;
             all.merge(&raw.keys);
+            // The keys' clicks come off the same read: every button that went
+            // down since the frame before is one click, and a button held down
+            // is none, so a long press is heard once.
+            let bits = all.buttons.iter().enumerate().fold(0u32, |bits, (i, down)| {
+                if *down {
+                    bits | 1 << i
+                } else {
+                    bits
+                }
+            });
+            fresh = bits & !self.key_bits;
+            self.key_bits = bits;
             held = [
                 Button::Left,
                 Button::Right,
@@ -1470,6 +1233,9 @@ impl rayui::App for Pocket {
             // pushed that way, and it is the only thing that turns the fruit.
             let lx = all.axes[0];
             stick = if lx < -STICK { -1 } else if lx > STICK { 1 } else { 0 };
+        }
+        if fresh != 0 && self.timer.settings.key_sound {
+            self.chime.click();
         }
         {
             // Two roads to the same button: the handheld's own pad, which
@@ -1737,6 +1503,11 @@ impl rayui::App for Pocket {
                     // page instead of the chime.
                     self.flash = Some(cx.now);
                 }
+                // The motor says the same thing to a hand on the pad, on the
+                // handheld and on any rumble pad raylib can reach.
+                if self.timer.settings.buzz_end && !haptic::buzz(BUZZ_END) {
+                    buzz_pad(BUZZ_END);
+                }
                 self.toast = Some(self.lang.finished_toast(ended).to_string());
                 self.toast_since = cx.now;
                 changed = true;
@@ -1837,42 +1608,51 @@ const DAY: Skin = Skin {
 /// ring a 2 px line at 30%, the words inside at 50%.
 const RIM: Color = rgba(0xC53F31, 0x80);
 
-/// The settings footnote's grey, and its type: 24 on a 33 step.
+/// The settings sheet's grey, and the sheet as the design sets it at 1024: the
+/// rows 79 apart, the column's rules 29 and 26 in from the body's edges, the
+/// numbers and the switches standing 20 in from the rules' right end, the
+/// reset pill 41 below the last rule, and the footnote's lines 40 apart.
 const HINT_GREY: Color = rgb(0x777777);
-const HINT_TEXT: f32 = 31.5;
-const HINT_STEP: f32 = 33.0;
-const HINT_LINE: f32 = 33.0;
-/// The footnote's bullet: its middle in from the label's left, and the text's
-/// start in from the same edge.
-const HINT_MARK: f32 = 13.5;
-/// Where the footnote's first line sits below the buttons, as the mocks place it.
-const HINT_TOP: f32 = 17.0;
-const HINT_INDENT: f32 = 31.0;
-
-/// The two lines under the fruit and over the icon: tomato red at half.
-/// The pad finds its way by rectangles alone, so each line of paired items is
-/// a staircase: the right item's middle sits a little right of the left one's,
-/// which is what lets Down walk across a line and on to the next, and Up come
-/// back the same way. The rectangles are invisible; the pills and the switches
-/// are drawn on the design's own line.
-const PAIR_W: f32 = 848.0;
-const PAIR_CLEAR: f32 = 10.0;
-const BTN_LEAD: f32 = 472.0;
-const BTN_LEFT_W: f32 = 244.0;
-const BTN_RIGHT_W: f32 = 132.0;
+const SHEET_ROW: f32 = 79.0;
+const SHEET_LEFT: f32 = 29.0;
+const SHEET_RIGHT: f32 = 26.0;
+const SHEET_EDGE: f32 = 20.0;
+/// The name's own two pixels in from the rule's left end, as the design sets it.
+const SHEET_LABEL_IN: f32 = 2.0;
+/// The sheet's lettering: the rows, their numbers and the pill at 26.5, the
+/// footnote at 23.5, and the mark at its own size.
+const SHEET_TEXT: f32 = 26.5;
+const SHEET_NOTE_SIZE: f32 = 23.5;
+const SHEET_STEP: f32 = 40.0;
+/// A switch's track, its knob, and the room between its name and the track.
+const SHEET_TRACK_W: f32 = 64.0;
+const SHEET_TRACK_H: f32 = 38.0;
+const SHEET_KNOB: f32 = 14.0;
+const SHEET_TRACK_GAP: f32 = 52.0;
+/// The frames the app draws of its own accord as it opens. The frame puts the
+/// focus in place a little after its first paint, and a page that stops drawing
+/// straight away would open with no ring on the row it starts on.
+const SETTLE_AT_START: u8 = 90;
+/// The reset pill: its lettering's room on each side, its height, and the gap
+/// the design leaves between it and the last rule.
+const SHEET_PILL_PAD: f32 = 24.0;
+const SHEET_PILL_H: f32 = 60.0;
+const SHEET_PILL_GAP: f32 = 41.0;
+/// The footnote: where its first line's middle sits below the pill, and how
+/// tall the block is, so the scroll ends just past the mark.
+const SHEET_NOTE_TOP: f32 = 56.0;
+const SHEET_NOTES: f32 = 156.0;
+/// Where the reset pill stands in the walk: after the eight rows.
+const SHEET_RESET: usize = 8;
 /// How far the sheet's first row keeps its rectangle back from its drawing: a
 /// phantom row stands in the strip, so Up out of the first row has somewhere to
 /// land. It is the smallest step the frame's search counts.
 const ROUND_LIFT: f32 = 4.0;
-/// How wide the phantom row under the last button is: narrow enough, and near
-/// enough that button's own left edge, that left and right still find nothing
-/// past it — only the step down does.
-const ROUND_MARK_W: f32 = 40.0;
 /// The markers the sheet's phantom rows write as they take the focus, past the
-/// eight rows it draws: a step off the last row comes round to the first, and a
-/// step off the first comes round to the last.
-const ROUND_TO_TOP: usize = 8;
-const ROUND_TO_LAST: usize = 9;
+/// nine places it draws (the eight rows and the pill): a step off the pill comes
+/// round to the first row, and a step off the first comes round to the pill.
+const ROUND_TO_TOP: usize = 9;
+const ROUND_TO_LAST: usize = 10;
 const HINT_INK: Color = rgba(0xC53F31, 0x80);
 /// A dot of the set's tally no session has reached yet: the drawings' grey, at
 /// the half the lit dots are red at.
@@ -2118,6 +1898,9 @@ const POKE_LAST: f32 = 0.5;
 /// raylib has open is asked to rumble: both of its motors, at three quarters.
 const BUZZ_FOR: f32 = 0.25;
 const PAD_BUZZ: f32 = 0.75;
+/// How long the motor says a phase ended: long enough to be felt across a room
+/// at a desk, short enough not to keep the hand waiting for the next one.
+const BUZZ_END: f32 = 0.6;
 
 /// The five numbers the swing is made of, as the tuning sheet has them: the
 /// angle it starts from, the seconds to square, the damping, and the seconds the
@@ -2947,24 +2730,6 @@ fn capsule_top(index: usize) -> f32 {
         + if index > 2 { ACTION_H - CAPSULE_H } else { 0.0 }
 }
 
-/// The statistics page: the card over the week, the day's sets as a column of
-/// tomatoes, and the weekdays under them, at the drawing's place and size.
-/// Which way a click on a settings row steps it: the left arrow down, the right
-/// arrow up, and anywhere else up, as a click has always worked.
-fn arrow_step(x: f32, arrows: (f32, f32)) -> i8 {
-    let left = arrows.0;
-    if x >= left - 14.0 && x <= left + 14.0 {
-        -1
-    } else {
-        1
-    }
-}
-
-/// The pointer in the layout's own units, the way a click reports itself.
-fn mouse_x() -> f32 {
-    let scale = unsafe { raylib_sys::GetScreenWidth() } as f32 / viewport().0;
-    (unsafe { raylib_sys::GetMouseX() }) as f32 / scale
-}
 
 /// Whether the right button went down this frame.
 fn right_clicked() -> bool {
@@ -2975,9 +2740,6 @@ fn right_clicked() -> bool {
     }
 }
 
-/// A settings row drawn the way the frame draws a choice row, but with its two
-/// arrows always on screen: the value sits between them, and a pointer can step
-/// it either way. It records where the arrows landed for the click.
 /// A tuning row: its name on the left, its number on the right and the slider
 /// between them, the knob standing where the number sits in its range. The page
 /// under the sheet is the tomato's own red, so the row brings its colours.
@@ -3018,6 +2780,17 @@ fn focus_if(el: Element<Msg>, idx: usize, want: usize) -> Element<Msg> {
     }
 }
 
+/// Where the sheet's walk comes round to when one of its phantom rows took the
+/// focus: a step up off the first row sends it to the pill at the other end,
+/// and a step down off the pill sends it back to the first row.
+fn round_target(mark: usize) -> Option<usize> {
+    match mark {
+        ROUND_TO_LAST => Some(SHEET_RESET),
+        ROUND_TO_TOP => Some(0),
+        _ => None,
+    }
+}
+
 /// A row the sheet has and does not draw: no size, no paint and, drawn by a
 /// closure rather than one of the frame's own widgets, no ring either. Only the
 /// frame's search sees it, which is what gives a step off either end of the
@@ -3033,19 +2806,13 @@ fn round_row(mark: &Rc<Cell<usize>>, at: usize) -> Element<Msg> {
     .focusable()
 }
 
-fn draw_value_row(
-    p: &mut Painter,
-    r: Rect,
-    label: &str,
-    value: &str,
-    slot: &[String],
-    arrows: &Cell<(f32, f32)>,
-    s: &States,
-) {
+/// A row's own layer: the highlight and the ring when the focus is on it, a
+/// wash when a pointer rests on it, and the design's hairline otherwise. The
+/// rule runs the column's width, between the same two edges every row uses.
+fn draw_row_plate(p: &mut Painter, r: Rect, u: f32, s: &States) {
     let c = p.colors();
-    let d = p.theme.density;
     let radius = p.theme.shape.medium;
-    let block = r.grow(-7.0);
+    let block = Rect::new(r.x, r.y, r.w, r.h).grow(-7.0 * u);
     if s.focused {
         p.rect(block.x, block.y, block.w, block.h, radius, c.surface_variant);
         p.focus_ring(block.x, block.y, block.w, block.h, radius, s.pop);
@@ -3053,26 +2820,92 @@ fn draw_value_row(
         let a = if s.pressed { 1.0 } else { 0.7 };
         p.rect(block.x, block.y, block.w, block.h, radius, alpha(c.surface_variant, a));
     } else {
-        p.rect(r.x + d.padding, r.bottom() - 1.0, r.w - d.padding * 2.0, 1.0, 0.0, alpha(c.outline, 0.6));
+        let left = r.x + SHEET_LEFT * u;
+        let right = r.right() - SHEET_RIGHT * u;
+        p.rect(left, r.bottom() - 1.0, (right - left).max(0.0), 1.0, 0.0, alpha(c.outline, 0.6));
     }
-    let body = p.theme.text(Type::Body);
+}
+
+/// A number's row: its name against the column's left edge and its value in the
+/// tomato red against the column's right one, as the design sets them.
+fn draw_value_row(p: &mut Painter, r: Rect, label: &str, value: &str, u: f32, s: &States) {
+    draw_row_plate(p, r, u, s);
+    let c = p.colors();
+    let left = r.x + SHEET_LEFT * u;
+    let right = r.right() - (SHEET_RIGHT + SHEET_EDGE) * u;
     let cy = r.cy();
-    let right = r.right() - d.padding;
-    let value_right = right - 22.0;
-    let fixed = slot
-        .iter()
-        .map(|v| p.measure(v, body.size, Weight::Bold))
-        .fold(0.0, f32::max);
-    let left_arrow = value_right - fixed - 20.0;
-    let right_arrow = right - 8.0;
-    let shown = p.fit(label, (left_arrow - 26.0 - r.x - d.padding).max(40.0), body.size, body.weight);
+    let size = SHEET_TEXT * u;
     let dim = if s.disabled { 0.5 } else { 1.0 };
-    p.text_mid(&shown, r.x + d.padding, cy, body.size, body.weight, alpha(c.on_surface, dim));
-    p.text_right(value, value_right, cy, body.size, Weight::Bold, alpha(c.primary, dim));
-    let seen = if s.focused || s.hovered { 1.0 } else { 0.75 };
-    icons::chevron(p, left_arrow, cy, 18.0, false, alpha(c.on_surface_variant, seen));
-    icons::chevron(p, right_arrow, cy, 18.0, true, alpha(c.on_surface_variant, seen));
-    arrows.set((left_arrow, right_arrow));
+    let room = (right - left - 40.0 * u).max(40.0);
+    let shown = p.fit(label, room, size, Weight::Regular);
+    p.text_mid(&shown, left + SHEET_LABEL_IN * u, cy, size, Weight::Regular, alpha(c.on_surface, dim));
+    p.text_right(value, right, cy, size, Weight::Bold, alpha(c.primary, dim));
+}
+
+/// A switch's row: its name on the left and its track against the column's
+/// right edge, the knob a little under a third of the track's height, so the
+/// two states read at a glance.
+fn draw_switch_row(p: &mut Painter, r: Rect, label: &str, t: f32, u: f32, s: &States) {
+    draw_row_plate(p, r, u, s);
+    let c = p.colors();
+    let left = r.x + SHEET_LEFT * u;
+    let right = r.right() - (SHEET_RIGHT + SHEET_EDGE) * u;
+    let cy = r.cy();
+    let size = SHEET_TEXT * u;
+    let (w, h) = (SHEET_TRACK_W * u, SHEET_TRACK_H * u);
+    let track_x = right - w;
+    let dim = if s.disabled { 0.5 } else { 1.0 };
+    let room = (track_x - SHEET_TRACK_GAP * u - left).max(40.0);
+    let shown = p.fit(label, room, size, Weight::Regular);
+    p.text_mid(&shown, left + SHEET_LABEL_IN * u, cy, size, Weight::Regular, alpha(c.on_surface, dim));
+    let off = mix(c.outline, c.on_surface_variant, 0.35);
+    p.rect(track_x, cy - h / 2.0, w, h, h / 2.0, mix(off, c.primary, t));
+    p.circle(track_x + h / 2.0 + (w - h) * t, cy, SHEET_KNOB * u, rgb(0xffffff));
+}
+
+/// The reset pill: outlined, its lettering in the tomato red, standing against
+/// the column's right edge, with the ring on the pill itself when the focus
+/// stands on it.
+fn draw_reset_pill(p: &mut Painter, r: Rect, text: &str, u: f32, s: &States) {
+    let c = p.colors();
+    let right = r.right() - (SHEET_RIGHT + SHEET_EDGE) * u;
+    let cy = r.cy();
+    let size = SHEET_TEXT * u;
+    let w = (p.measure(text, size, Weight::Regular) + SHEET_PILL_PAD * 2.0 * u).max(120.0 * u);
+    let h = SHEET_PILL_H * u;
+    let x = right - w;
+    let y = cy - h / 2.0;
+    let radius = h / 2.0;
+    if s.focused {
+        p.focus_ring(x, y, w, h, radius, s.pop);
+    }
+    p.outline(x, y, w, h, radius, 1.5 * u, c.outline);
+    let layer = p.theme.states.opacity(&States { focused: false, ..*s });
+    if layer > 0.0 {
+        p.rect(x, y, w, h, radius, alpha(c.primary, layer));
+    }
+    let shown = p.fit(text, (w - h * 0.6).max(0.0), size, Weight::Regular);
+    let tw = p.measure(&shown, size, Weight::Regular);
+    p.text_mid(&shown, x + (w - tw) / 2.0, cy, size, Weight::Regular, c.primary);
+}
+
+/// The sheet's footnote: three lines on the design's 40 step, each with its
+/// ring and dot, and the build's mark at the end of the last one.
+fn draw_sheet_notes(p: &mut Painter, r: Rect, lines: &[String], u: f32) {
+    let left = r.x + SHEET_LEFT * u;
+    let right = r.right() - SHEET_RIGHT * u;
+    let size = SHEET_NOTE_SIZE * u;
+    let mut y = r.y + SHEET_NOTE_TOP * u;
+    let mut last = y;
+    for line in lines {
+        let cx = left + 12.0 * u;
+        p.ring(cx, y, 7.2 * u, 8.8 * u, 0.0, 360.0, HINT_GREY);
+        p.circle(cx, y, 2.4 * u, HINT_GREY);
+        p.text_mid(line, left + 34.0 * u, y, size, Weight::Regular, HINT_GREY);
+        last = y;
+        y += SHEET_STEP * u;
+    }
+    p.text_right(MARK, right - 10.0 * u, last, MARK_SIZE * u, Weight::Regular, HINT_GREY);
 }
 
 fn draw_week(
@@ -3208,14 +3041,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_click_steps_up_either_arrow_by_the_side_it_is_on() {
-        let arrows = (700.0, 950.0);
-        assert_eq!(arrow_step(700.0, arrows), -1, "on the left arrow");
-        assert_eq!(arrow_step(686.0, arrows), -1, "the left arrow's edge");
-        assert_eq!(arrow_step(714.0, arrows), -1, "still the left arrow");
-        assert_eq!(arrow_step(950.0, arrows), 1, "on the right arrow");
-        assert_eq!(arrow_step(800.0, arrows), 1, "the value between them");
-        assert_eq!(arrow_step(600.0, arrows), 1, "the label's end");
-        assert_eq!(arrow_step(1000.0, arrows), 1, "past the right arrow");
+    fn the_sheet_walks_its_rows_in_the_designs_order() {
+        let order = [
+            Field::Focus,
+            Field::Short,
+            Field::Long,
+            Field::Rounds,
+            Field::Chime,
+            Field::Buzz,
+            Field::Click,
+            Field::Flip,
+        ];
+        for (want, field) in order.iter().enumerate() {
+            assert_eq!(Pocket::focus_index(*field), want);
+        }
+        assert_eq!(SHEET_RESET, order.len(), "the pill stands after the eight rows");
+    }
+
+    #[test]
+    fn the_walk_comes_round_both_ways() {
+        assert_eq!(round_target(ROUND_TO_LAST), Some(SHEET_RESET), "up off the first row");
+        assert_eq!(round_target(ROUND_TO_TOP), Some(0), "down off the pill");
+        assert_eq!(round_target(3), None, "a row's own focus asks for nothing");
     }
 }

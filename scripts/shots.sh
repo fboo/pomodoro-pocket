@@ -72,8 +72,14 @@ shot store/s2.png 45 POMODORO_DEMO="focus,754,3,3,1," GIZLET_SAVE_DIR=/tmp/pomod
 #    the short notice moved. The wait keeps the notice on screen.
 seed /tmp/pomodoro-shots-night 1
 shot store/s3.png 120 POMODORO_DEMO="short,300,4,3,0,focus" GIZLET_SAVE_DIR=/tmp/pomodoro-shots-night
-# 4. The lengths the player chose.
-shot store/s4.png 400 POMODORO_SCREEN=lengths GIZLET_SAVE_DIR=/tmp/pomodoro-shots
+# 4. The lengths and the switches the player chose. The sheet is taller than the
+#    screen, so the walk goes down to the pill: that brings the four switches,
+#    the pill, the notes and the mark into one frame.
+walk="wait:400"
+for _ in 1 2 3 4 5 6 7 8; do walk="$walk,down,wait:40"; done
+run env POMODORO_SCREEN=lengths GIZLET_SAVE_DIR=/tmp/pomodoro-shots \
+    RAYUI_SCRIPT="$walk,wait:400,shot:store/s4.png,quit" \
+    cargo run --locked --release --quiet
 # 5. This week, Sunday to today.
 seed_week /tmp/pomodoro-shots 0 0 0 6 8 6 5 7 7
 shot store/s5.png 400 POMODORO_SCREEN=week GIZLET_SAVE_DIR=/tmp/pomodoro-shots

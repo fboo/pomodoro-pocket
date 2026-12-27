@@ -206,30 +206,46 @@ impl Lang {
 
     pub fn chime_row(self) -> &'static str {
         match self {
-            Lang::En => "Chime at the end",
-            Lang::Zh => "结束时播提示音",
+            Lang::En => "Chime when a phase ends",
+            Lang::Zh => "倒计时结束播提示音",
+        }
+    }
+
+    /// The switch that has the pad's motor say a phase ended.
+    pub fn buzz_row(self) -> &'static str {
+        match self {
+            Lang::En => "Buzz when a phase ends",
+            Lang::Zh => "倒计时结束震动提示",
+        }
+    }
+
+    /// The switch that clicks the pad as its keys go down.
+    pub fn click_row(self) -> &'static str {
+        match self {
+            Lang::En => "Key sounds",
+            Lang::Zh => "按键音效",
         }
     }
 
     /// The switch that turns the fruit to its back while a break runs.
     pub fn flip_row(self) -> &'static str {
         match self {
-            Lang::En => "Flip the dial on breaks",
-            Lang::Zh => "休息时翻转钟表",
+            Lang::En => "Turn the dial over on breaks",
+            Lang::Zh => "休息时钟表转为背面",
         }
     }
 
     pub fn minutes(self, value: u32) -> String {
         match self {
             Lang::En => format!("{value} min"),
-            Lang::Zh => format!("{value} 分钟"),
+            Lang::Zh => format!("{value}分钟"),
         }
     }
 
     pub fn sessions(self, value: u8) -> String {
         match self {
             Lang::En => format!("{value}"),
-            Lang::Zh => format!("{value} 个"),
+            Lang::Zh => format!("{value}个"),
         }
     }
 

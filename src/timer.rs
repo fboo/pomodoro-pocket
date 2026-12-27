@@ -418,6 +418,7 @@ mod tests {
             rounds: 2,
             chime: false,
             flip_break: false,
+            ..Settings::default()
         };
         let mut timer = Timer::new(0, settings);
         assert_eq!(timer.clock(), "50:00");

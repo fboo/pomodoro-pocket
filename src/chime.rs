@@ -24,16 +24,21 @@ const BLIPS: [Blip; 3] = [
     Blip { hz: 1046.5, seconds: 0.09, gain: 0.45, rest: 0.24 },
     Blip { hz: 1046.5, seconds: 0.12, gain: 0.5, rest: 0.0 },
 ];
+/// The key sound: one short, high, quiet blip, so a press is heard without
+/// turning the pad into a rattle. It is the chime's own wave, made shorter and
+/// softer, so the two sounds belong to one instrument.
+const CLICK: [Blip; 1] = [Blip { hz: 1318.5, seconds: 0.024, gain: 0.16, rest: 0.0 }];
 const RATE: u32 = 44_100;
 
 pub struct Chime {
     sound: Option<ffi::Sound>,
+    click: Option<ffi::Sound>,
     gave_up: bool,
 }
 
 impl Chime {
     pub fn new() -> Chime {
-        Chime { sound: None, gave_up: false }
+        Chime { sound: None, click: None, gave_up: false }
     }
 
     /// Plays the chime, loading it and opening the device on first use.
@@ -41,11 +46,27 @@ impl Chime {
         if self.gave_up {
             return;
         }
-        if self.sound.is_none() && !self.load() {
+        if self.sound.is_none() && !self.load(&BLIPS, &mut |c, s| c.sound = Some(s)) {
             self.gave_up = true;
             return;
         }
         if let Some(sound) = self.sound {
+            // SAFETY: the sound was loaded by this process and is only played
+            // until it is unloaded in `Drop`.
+            unsafe { ffi::PlaySound(sound) };
+        }
+    }
+
+    /// Plays the key click, loading it the first time a key goes down.
+    pub fn click(&mut self) {
+        if self.gave_up {
+            return;
+        }
+        if self.click.is_none() && !self.load(&CLICK, &mut |c, s| c.click = Some(s)) {
+            self.gave_up = true;
+            return;
+        }
+        if let Some(sound) = self.click {
             // SAFETY: the sound was loaded by this process and is only played
             // until it is unloaded in `Drop`.
             unsafe { ffi::PlaySound(sound) };
@@ -63,11 +84,12 @@ impl Chime {
         }
     }
 
-    fn load(&mut self) -> bool {
+    /// Waves one sound, hands it to `keep` and says whether it loaded.
+    fn load(&mut self, blips: &[Blip], keep: &mut dyn FnMut(&mut Chime, ffi::Sound)) -> bool {
         if !self.open() {
             return false;
         }
-        let data = samples();
+        let data = samples(blips);
         // SAFETY: the device and the sound belong to this process; `data` lives
         // until `LoadSoundFromWave` has copied it.
         unsafe {
@@ -82,7 +104,7 @@ impl Chime {
             if sound.frameCount == 0 {
                 return false;
             }
-            self.sound = Some(sound);
+            keep(self, sound);
             true
         }
     }
@@ -90,9 +112,9 @@ impl Chime {
 
 impl Drop for Chime {
     fn drop(&mut self) {
-        if let Some(sound) = self.sound {
-            // SAFETY: the sound was loaded by this process and is not used after this.
-            unsafe {
+        // SAFETY: the sounds were loaded by this process and are not used after this.
+        unsafe {
+            for sound in [self.sound, self.click].into_iter().flatten() {
                 ffi::StopSound(sound);
                 ffi::UnloadSound(sound);
             }
@@ -102,9 +124,9 @@ impl Drop for Chime {
 
 /// The blips as mono 16-bit samples: a sine with a soft second harmonic, a
 /// short attack, a decay that ends at zero, then the blip's rest in silence.
-fn samples() -> Vec<i16> {
+fn samples(blips: &[Blip]) -> Vec<i16> {
     let mut out = Vec::new();
-    for blip in &BLIPS {
+    for blip in blips {
         let hz = blip.hz;
         let seconds = blip.seconds;
         let gain = blip.gain;
@@ -133,7 +155,7 @@ mod tests {
 
     #[test]
     fn the_chime_is_three_blips_about_half_a_second_long() {
-        let data = samples();
+        let data = samples(&BLIPS);
         let expected: usize = BLIPS
             .iter()
             .map(|b| {
@@ -146,7 +168,7 @@ mod tests {
 
     #[test]
     fn the_blips_are_split_by_silence() {
-        let data = samples();
+        let data = samples(&BLIPS);
         let audible: Vec<usize> = data
             .iter()
             .enumerate()
@@ -162,9 +184,22 @@ mod tests {
 
     #[test]
     fn the_chime_starts_and_ends_in_silence() {
-        let data = samples();
+        let data = samples(&BLIPS);
         assert_eq!(data[0], 0);
         assert_eq!(*data.last().unwrap(), 0);
         assert!(data.iter().any(|s| s.abs() > 3000), "it is audible");
+    }
+
+    #[test]
+    fn the_key_click_is_one_short_quiet_blip() {
+        let data = samples(&CLICK);
+        let expected = (CLICK[0].seconds * RATE as f32) as usize;
+        assert_eq!(data.len(), expected);
+        assert!(data.len() < RATE as usize / 20, "well under a tenth of a second");
+        assert_eq!(data[0], 0);
+        assert_eq!(*data.last().unwrap(), 0);
+        let peak = data.iter().map(|s| s.abs()).max().unwrap();
+        assert!(peak > 1000, "it is heard");
+        assert!(peak < i16::MAX / 2, "and it stays under the chime's own level");
     }
 }

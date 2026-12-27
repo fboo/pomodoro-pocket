@@ -30,11 +30,15 @@ own component set, so colors, type and controls match the Launcher.
   half a second
   under each press. **X** zeroes the digits to 00:00. Any other phase length
   follows the settings.
-- **设置 (Settings)** sets the focus length (5–60 min, steps of 5), the short
-  break (1–20 min), the long break (5–45 min), how many focus sessions a set
-  holds (2–8) and whether the chime plays. A change applies at once while the
-  timer is idle, otherwise from the next phase. **恢复默认** returns to 25 / 5 /
-  15 and 4 sessions.
+- **设置 (Settings)** lays its rows out the way the design does: four numbers
+  (focus 5–60 min in steps of 5, short break 1–20, long break 5–45, sessions per
+  set 2–8) and the four switches — a chime when a phase ends, a buzz from the
+  controller at the same moment, a click on any new press, and turning the dial
+  over on breaks — all on to start with. The top bar and the hint bar stay put
+  and the column between them scrolls when it outgrows the screen, the focus
+  bringing each row into sight. **恢复默认** puts the numbers back to 25 / 5 / 15
+  and 4 and turns all four switches on; a change applies at once while the timer
+  is idle, otherwise from the next phase.
 - **统计 (Stats)** draws the last seven days as bars, today in the bright
   tomato, with this week's total and the best day.
 - **The handheld is held awake while a phase counts**: the app asks gizlet-power
