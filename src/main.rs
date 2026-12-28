@@ -2536,22 +2536,32 @@ fn flash_at(since: f32) -> f32 {
 /// How many cards the hub's row holds: the timer, the music and the calendar a
 /// later version brings, and the quit.
 const HUB_CARDS: usize = 4;
+/// The cards' pictures: a tomato on a transparent border, 372×387.
+const HUB_ART_W: f32 = 372.0;
+const HUB_ART_H: f32 = 387.0;
 /// The card in the middle of the hub's row, the size the two beside it show
-/// themselves at, and the clear space between them, as the mock draws them.
+/// themselves at, the clear space between them, how far they turn toward the
+/// middle and how far the eye stands from them, in card widths.
 const HUB_W: f32 = 340.0;
-const HUB_H: f32 = 420.0;
-const HUB_SIDE: f32 = 0.66;
-const HUB_GAP: f32 = 26.0;
+const HUB_SIDE: f32 = 0.72;
+const HUB_GAP: f32 = 16.0;
+const HUB_TURN_DEG: f32 = 40.0;
+const HUB_DIST: f32 = 1.25;
 /// How long a turn of the row takes, and how long the hub takes to come in and
 /// to go out again.
 const HUB_TURN: f32 = 0.30;
 const HUB_FADE: f32 = 0.20;
-/// The plate each card stands on, and the veil the quit question lays over the
-/// hub so nothing behind it argues with the question.
-const HUB_PLATE: u32 = 0x00FE_F4DB;
+/// The middle card's name over its picture and the line under it.
+const HUB_TITLE: f32 = 56.0;
+const HUB_NOTE: f32 = 30.0;
+/// The veil the quit question lays over the hub so nothing behind it argues
+/// with the question, the cream its words are written in, and the plate it
+/// stands on.
 const HUB_VEIL: u32 = 0x0014_0B06;
-/// The tomato the cards' lettering is written in, day and night alike.
-const HUB_INK: u32 = 0x00C5_3F32;
+const HUB_INK: u32 = 0x00FE_F4DB;
+const HUB_PLATE: u32 = 0x00FE_F4DB;
+/// The tomato the question's words and its solid answer are drawn in.
+const HUB_RED: u32 = 0x00C5_3F32;
 
 /// The glass, baked by `scripts/hub-glass.py`: the timer's page — its colour,
 /// the fruit and the fruit's shadow — blurred and laid under a dark veil, at
@@ -2648,77 +2658,151 @@ fn draw_hub(p: &mut Painter, v: HubView) {
     if let Some(tex) = p.images.get(&key) {
         p.texture(tex, ox, 0.0, 1024.0 * s, 768.0 * s, alpha(rgb(0xFFFFFF), fade));
     }
-    // The row: the middle card whole, one small card showing at either side,
-    // the fourth off the screen.
-    let cw = HUB_W * s;
-    let ch = HUB_H * s;
-    let span = cw / 2.0 + cw * HUB_SIDE / 2.0 + HUB_GAP * s;
+    // The row: the card in the middle facing the player, one at either side
+    // standing turned toward it. The cards are their own pictures — no plate
+    // behind them. Every face is asked for before any is drawn, at the size it
+    // is drawn at, so no turn waits on a picture being read, and nothing about
+    // a face's key changes while the row slides: a card is drawn at another
+    // size, it is not another picture, and that is what made the row flicker.
+    let aw = HUB_W * s;
+    let ah = aw * HUB_ART_H / HUB_ART_W;
+    let mut faces = [None; HUB_CARDS];
+    for (i, face) in faces.iter_mut().enumerate() {
+        let key = Key::new(hub_art(i), aw, ah, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+        *face = p.images.get(&key);
+    }
+    let span = aw / 2.0 + aw * HUB_SIDE / 2.0 + HUB_GAP * s;
     let cy = sh / 2.0;
-    for i in 0..HUB_CARDS {
-        let d = hub_place(i, v.row);
-        if d.abs() > 1.15 {
-            continue;
-        }
+    let mut order: Vec<(usize, f32)> = (0..HUB_CARDS)
+        .map(|i| (i, hub_place(i, v.row)))
+        .filter(|(_, d)| d.abs() <= 1.15)
+        .collect();
+    // The far cards first: a turn brings a side card's near edge across the
+    // middle one's, and the middle one must stay in front.
+    order.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+    for (i, d) in order {
+        let Some(tex) = faces[i] else { continue };
         let near = d.abs().min(1.0);
         let scale = 1.0 - (1.0 - HUB_SIDE) * near;
-        let layer = fade * (1.0 - 0.45 * near);
-        let w = cw * scale;
-        let h = ch * scale;
-        let x = sw / 2.0 + d * span - w / 2.0;
-        let y = cy - h / 2.0;
-        p.rect(x, y, w, h, w * 0.078, alpha(rgb(HUB_PLATE), 0.97 * layer));
-        draw_hub_art(p, i, x, y, w, h, layer);
-        // The middle card carries its name over its fruit and its line under
-        // it; the small cards beside it are their fruit alone.
-        if d.abs() < 0.05 && v.settled {
-            let ink = alpha(rgb(HUB_INK), layer);
-            p.text_center(
-                hub_title(v.lang, i),
-                x + w / 2.0,
-                y + h * 0.093,
-                w * 0.082,
-                Weight::Bold,
-                ink,
-            );
-            draw_hub_note(p, v.lang, i, x, y, w, h, alpha(rgb(HUB_INK), layer * 0.78));
-        }
+        let layer = fade * (1.0 - 0.40 * near);
+        draw_turned(
+            p,
+            tex,
+            sw / 2.0 + d * span,
+            cy,
+            aw * scale,
+            ah * scale,
+            HUB_TURN_DEG * d.signum() * near,
+            layer,
+            HUB_DIST * aw,
+        );
+    }
+    // The middle card's name and its line come in once the row has stopped, so
+    // a turn is just the cards moving.
+    if v.settled {
+        let front = (v.row.round() as i32).rem_euclid(HUB_CARDS as i32) as usize;
+        draw_hub_words(p, v.lang, front, s, aw, ah, sw / 2.0, cy, fade);
     }
     if let Some(quit_focus) = v.ask {
         draw_hub_ask(p, v.lang, quit_focus, s, sw, sh, fade);
     }
 }
 
-/// A card's fruit, filling the width the mock gives it and standing under the
-/// card's name.
-fn draw_hub_art(p: &mut Painter, i: usize, x: f32, y: f32, w: f32, h: f32, layer: f32) {
-    let aw = w * 0.70;
-    let ah = aw * 387.0 / 372.0;
-    let key = Key::new(hub_art(i), aw, ah, p.scale * p.dpi, 0.0, 0, Fit::Fill);
-    if let Some(tex) = p.images.get(&key) {
-        p.texture(tex, x + (w - aw) / 2.0, y + h * 0.155, aw, ah, alpha(rgb(0xFFFFFF), layer));
+/// The card in the middle: its name over the picture and its line under it,
+/// both in the cream the dark glass reads best in.
+fn draw_hub_words(
+    p: &mut Painter,
+    lang: Lang,
+    i: usize,
+    s: f32,
+    aw: f32,
+    ah: f32,
+    cx: f32,
+    cy: f32,
+    layer: f32,
+) {
+    let title = HUB_TITLE * s;
+    let note = HUB_NOTE * s;
+    let ink = rgb(HUB_INK);
+    p.text_center(
+        hub_title(lang, i),
+        cx,
+        cy - ah / 2.0 - 18.0 * s - title / 2.0,
+        title,
+        Weight::Bold,
+        alpha(ink, layer),
+    );
+    let first = cy + ah / 2.0 + 18.0 * s + note * 0.5;
+    for (n, line) in wrap_text(p, hub_note(lang, i), note, aw).iter().enumerate() {
+        p.text_center(
+            line,
+            cx,
+            first + n as f32 * note * 1.45,
+            note,
+            Weight::Regular,
+            alpha(ink, layer * 0.86),
+        );
     }
 }
 
-/// The line under a card's fruit, wrapped to the card's width.
-fn draw_hub_note(p: &mut Painter, lang: Lang, i: usize, x: f32, y: f32, w: f32, h: f32, ink: Color) {
-    let size = w * 0.045;
-    let top = y + h * 0.155 + w * 0.70 * 387.0 / 372.0 + h * 0.045;
-    for (n, line) in wrap_text(p, hub_note(lang, i), size, w * 0.82).iter().enumerate() {
-        p.text_center(
-            line,
-            x + w / 2.0,
-            top + n as f32 * size * 1.55 + size * 0.5,
-            size,
-            Weight::Regular,
-            ink,
-        );
+/// A picture drawn as a card standing turned about its vertical axis, `distance`
+/// away: the near edge grows, the far one shrinks, and the row reads as a shelf.
+/// This is how rayui's own carousel draws its cards; only the picture's rows are
+/// read top down here, since a picture read from a file is not the upside-down
+/// one an off-screen target bakes.
+fn draw_turned(
+    p: &Painter,
+    tex: ffi::Texture2D,
+    cx: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+    degrees: f32,
+    layer: f32,
+    distance: f32,
+) {
+    let a = (layer * p.opacity).clamp(0.0, 1.0);
+    if a <= 0.0 || w <= 0.0 || h <= 0.0 || tex.id == 0 {
+        return;
+    }
+    let (cx, cy) = (cx + p.origin.0, cy + p.origin.1);
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    // A turned picture is cut into strips, so its edges bend with the
+    // perspective instead of one corner jumping.
+    let strips = if degrees.abs() < 0.05 { 1 } else { 10 };
+    let corner = |u: f32| {
+        let x = (u - 0.5) * w;
+        let k = distance / (distance + x * sin).max(1e-3);
+        (cx + x * cos * k, h / 2.0 * k)
+    };
+    let t = (a * 255.0).round() as u8;
+    unsafe {
+        ffi::rlCheckRenderBatchLimit(4 * strips);
+        ffi::rlSetTexture(tex.id);
+        ffi::rlBegin(ffi::RL_QUADS as i32);
+        ffi::rlColor4ub(255, 255, 255, t);
+        for i in 0..strips {
+            let (u0, u1) = (i as f32 / strips as f32, (i + 1) as f32 / strips as f32);
+            let ((x0, h0), (x1, h1)) = (corner(u0), corner(u1));
+            for (u, v, x, y) in [
+                (u0, 0.0, x0, cy - h0),
+                (u0, 1.0, x0, cy + h0),
+                (u1, 1.0, x1, cy + h1),
+                (u1, 0.0, x1, cy - h1),
+            ] {
+                ffi::rlTexCoord2f(u, v);
+                ffi::rlVertex2f(x * p.scale, y * p.scale);
+            }
+        }
+        ffi::rlEnd();
+        ffi::rlSetTexture(0);
     }
 }
 
 /// The quit card's question: the hub dimmed, a plate over it holding the words
 /// and the two answers, the one the keys stand on drawn solid.
 fn draw_hub_ask(p: &mut Painter, lang: Lang, quit_focus: bool, s: f32, sw: f32, sh: f32, fade: f32) {
-    let ink = rgb(HUB_INK);
+    let ink = rgb(HUB_RED);
     let plate = rgb(HUB_PLATE);
     p.rect(0.0, 0.0, sw, sh, 0.0, alpha(rgb(HUB_VEIL), 0.42 * fade));
     let w = 460.0 * s;
@@ -2757,48 +2841,50 @@ fn draw_hub_ask(p: &mut Painter, lang: Lang, quit_focus: bool, s: f32, sw: f32, 
     }
 }
 
-/// One line of text broken to fit `room`: at the last stop or comma when one is
-/// inside the line, else at the last space, else between characters. A line
-/// broken after a comma reads the way the card's note was written.
+/// A card's line broken to fit `room`: the break the writer put in the text
+/// first, then the last stop or comma inside a line, else the last space, else
+/// between characters.
 fn wrap_text(p: &mut Painter, text: &str, size: f32, room: f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
-    let mut line = String::new();
-    // Where this line may still be broken: after its last stop, and after its
-    // last space when there was no stop.
-    let mut stop = 0usize;
-    let mut space = 0usize;
-    for ch in text.chars() {
-        let wide = p.measure(&format!("{line}{ch}"), size, Weight::Regular);
-        if wide > room && !line.is_empty() {
-            let cut = if stop > 0 {
-                stop
-            } else if space > 0 {
-                space
-            } else {
-                0
-            };
-            if cut > 0 {
-                let head: String = line.chars().take(cut).collect();
-                let rest: String = line.chars().skip(cut).collect();
-                lines.push(head.trim_end().to_string());
-                line = rest;
-            } else {
-                lines.push(std::mem::take(&mut line));
+    for part in text.split('\n') {
+        let mut line = String::new();
+        // Where this line may still be broken: after its last stop, and after
+        // its last space when there was no stop.
+        let mut stop = 0usize;
+        let mut space = 0usize;
+        for ch in part.chars() {
+            let wide = p.measure(&format!("{line}{ch}"), size, Weight::Regular);
+            if wide > room && !line.is_empty() {
+                let cut = if stop > 0 {
+                    stop
+                } else if space > 0 {
+                    space
+                } else {
+                    0
+                };
+                if cut > 0 {
+                    let head: String = line.chars().take(cut).collect();
+                    let rest: String = line.chars().skip(cut).collect();
+                    lines.push(head.trim_end().to_string());
+                    line = rest;
+                } else {
+                    lines.push(std::mem::take(&mut line));
+                }
+                stop = 0;
+                space = 0;
             }
-            stop = 0;
-            space = 0;
+            let at = line.chars().count() + 1;
+            if matches!(ch, '，' | '。' | '、' | '；' | '！' | '？') {
+                stop = at;
+                space = 0;
+            } else if ch == ' ' {
+                space = at;
+            }
+            line.push(ch);
         }
-        let at = line.chars().count() + 1;
-        if matches!(ch, '，' | '。' | '、' | '；' | '！' | '？') {
-            stop = at;
-            space = 0;
-        } else if ch == ' ' {
-            space = at;
+        if !line.is_empty() {
+            lines.push(line.trim_end().to_string());
         }
-        line.push(ch);
-    }
-    if !line.is_empty() {
-        lines.push(line.trim_end().to_string());
     }
     lines
 }

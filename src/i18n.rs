@@ -408,21 +408,21 @@ impl Lang {
         match self {
             Lang::En => "25 minute focus and a 5 minute break by default, with a \
                          15 minute long break after every four rounds.",
-            Lang::Zh => "默认 25 分钟专注、5 分钟短休，每完成四轮再给 15 分钟长休。",
+            Lang::Zh => "默认 25 分钟专注、5 分钟短休，\n每完成四轮再给 15 分钟长休。",
         }
     }
 
     pub fn hub_music_note(self) -> &'static str {
         match self {
             Lang::En => "A free music player from the net that also plays local MP3s",
-            Lang::Zh => "在线免费音乐播放器，可放本地MP3",
+            Lang::Zh => "在线免费音乐播放器，\n可放本地MP3",
         }
     }
 
     pub fn hub_calendar_note(self) -> &'static str {
         match self {
             Lang::En => "Lunar terms, study plans and the timer's record",
-            Lang::Zh => "农历节气，学习计划与番茄钟打卡记录",
+            Lang::Zh => "农历节气，学习计划\n与番茄钟打卡记录",
         }
     }
 
