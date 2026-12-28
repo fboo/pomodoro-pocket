@@ -1429,11 +1429,11 @@ impl rayui::App for Pocket {
                 if press(0) {
                     self.update(Msg::HubEnter, cx);
                 } else if press(2) {
-                    // Left brings the row's right-hand card to the middle, as
-                    // the pad reads on this page.
-                    self.update(Msg::HubTurn(1), cx);
-                } else if press(3) {
+                    // A left press sends the row to the right, the cards going
+                    // the way the pad points them.
                     self.update(Msg::HubTurn(-1), cx);
+                } else if press(3) {
+                    self.update(Msg::HubTurn(1), cx);
                 }
             }
         }
