@@ -373,7 +373,7 @@ impl Pocket {
             hub_fade: if hub_start.is_some() { 1.0 } else { 0.0 },
             hub_shut: false,
             hub_ask: hub_start.is_some() && ask_start,
-            hub_ask_quit: false,
+            hub_ask_quit: true,
             hub_keys: [false; 4],
             night: saved_night,
             break_started: None,
@@ -1211,10 +1211,11 @@ impl rayui::App for Pocket {
                             // The timer's card goes back to the page the hub
                             // was opened from.
                             0 => self.update(Msg::CloseHub, cx),
-                            // The quit card asks before it goes.
+                            // The quit card asks before it goes, its answer
+                            // standing on the one that does go.
                             3 => {
                                 self.hub_ask = true;
-                                self.hub_ask_quit = false;
+                                self.hub_ask_quit = true;
                             }
                             // The two the app does not have yet open nothing.
                             _ => {}
