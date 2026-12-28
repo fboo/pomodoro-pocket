@@ -2761,9 +2761,12 @@ fn draw_hub_words(
     let title = HUB_TITLE * s;
     let note = HUB_NOTE * s;
     let ink = rgb(HUB_INK);
-    p.text_center(
+    // Both stand at the picture's left edge and read from it: a line that has to
+    // come round starts there too, so the two read as one column of words.
+    let left = cx - aw / 2.0;
+    p.text_mid(
         hub_title(lang, i),
-        cx,
+        left,
         cy - ah / 2.0 - HUB_WORD_GAP * s - title / 2.0,
         title,
         Weight::Bold,
@@ -2771,9 +2774,9 @@ fn draw_hub_words(
     );
     let first = cy + ah / 2.0 + HUB_WORD_GAP * s + note * 0.5;
     for (n, line) in wrap_text(p, hub_note(lang, i), note, aw).iter().enumerate() {
-        p.text_center(
+        p.text_mid(
             line,
-            cx,
+            left,
             first + n as f32 * note * 1.45,
             note,
             Weight::Regular,
