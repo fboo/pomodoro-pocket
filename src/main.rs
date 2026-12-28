@@ -841,13 +841,16 @@ impl Pocket {
         let to = self.hub.unwrap_or(0);
         let slide = ease_out(self.hub_slide);
         let row = self.hub_from as f32 + hub_delta(self.hub_from, to) as f32 * slide;
+        // If the row is between two cards, the middle of the row is between
+        // them too: the name belongs to whichever card is nearer, and shows as
+        // much as that card stands in the middle.
+        let near = row.round() as usize % HUB_CARDS;
+        let apart = hub_place(near, row).abs();
         let view = HubView {
             lang: self.lang,
             night: self.night,
             row,
-            // The cards' names and notes come in once the row has stopped, so a
-            // turn is just the cards moving.
-            settled: self.hub_slide >= 1.0,
+            words: (1.0 - 2.0 * apart).clamp(0.0, 1.0),
             fade: self.hub_fade,
             ask: if self.hub_ask {
                 Some(self.hub_ask_quit)
@@ -2540,13 +2543,18 @@ const HUB_CARDS: usize = 4;
 const HUB_ART_W: f32 = 372.0;
 const HUB_ART_H: f32 = 387.0;
 /// The card in the middle of the hub's row, the size the two beside it show
-/// themselves at, the clear space between them, how far they turn toward the
-/// middle and how far the eye stands from them, in card widths.
+/// themselves at and how far their middles stand from the middle of the row,
+/// how far they turn and how far the eye stands from them, all in card widths —
+/// rayui's shelf numbers, the row the app's own launcher turns.
 const HUB_W: f32 = 340.0;
-const HUB_SIDE: f32 = 0.72;
-const HUB_GAP: f32 = 16.0;
-const HUB_TURN_DEG: f32 = 40.0;
-const HUB_DIST: f32 = 1.25;
+const HUB_SIDE: f32 = 0.74;
+const HUB_SPAN: f32 = 0.98;
+const HUB_TURN_DEG: f32 = 24.0;
+const HUB_DIST: f32 = 3.8;
+/// How far out a card may stand before it is drawn: a card on its way round
+/// comes in and goes out over the last half of the way, so nothing appears at
+/// the edge of the row and no card waits for the row to stop.
+const HUB_EDGE: f32 = 1.5;
 /// How long a turn of the row takes, and how long the hub takes to come in and
 /// to go out again.
 const HUB_TURN: f32 = 0.30;
@@ -2590,7 +2598,10 @@ struct HubView {
     lang: Lang,
     night: bool,
     row: f32,
-    settled: bool,
+    /// How much of the middle card's name and line shows: one while the row
+    /// stands, nought mid-turn, so the words come and go with the card they
+    /// belong to instead of blinking off the moment a turn starts.
+    words: f32,
     fade: f32,
     ask: Option<bool>,
 }
@@ -2671,11 +2682,11 @@ fn draw_hub(p: &mut Painter, v: HubView) {
         let key = Key::new(hub_art(i), aw, ah, p.scale * p.dpi, 0.0, 0, Fit::Fill);
         *face = p.images.get(&key);
     }
-    let span = aw / 2.0 + aw * HUB_SIDE / 2.0 + HUB_GAP * s;
+    let span = aw * HUB_SPAN;
     let cy = sh / 2.0;
     let mut order: Vec<(usize, f32)> = (0..HUB_CARDS)
         .map(|i| (i, hub_place(i, v.row)))
-        .filter(|(_, d)| d.abs() <= 1.15)
+        .filter(|(_, d)| d.abs() < HUB_EDGE)
         .collect();
     // The far cards first: a turn brings a side card's near edge across the
     // middle one's, and the middle one must stay in front.
@@ -2684,7 +2695,10 @@ fn draw_hub(p: &mut Painter, v: HubView) {
         let Some(tex) = faces[i] else { continue };
         let near = d.abs().min(1.0);
         let scale = 1.0 - (1.0 - HUB_SIDE) * near;
-        let layer = fade * (1.0 - 0.40 * near);
+        // The near edge of a turned card is the small one, as the launcher's
+        // row reads: a hand that flips through it sees a shelf curving away.
+        let edge = ((HUB_EDGE - d.abs()) / (HUB_EDGE - 1.0)).clamp(0.0, 1.0);
+        let layer = fade * edge * (1.0 - 0.38 * near);
         draw_turned(
             p,
             tex,
@@ -2692,16 +2706,26 @@ fn draw_hub(p: &mut Painter, v: HubView) {
             cy,
             aw * scale,
             ah * scale,
-            HUB_TURN_DEG * d.signum() * near,
+            -HUB_TURN_DEG * d.signum() * near,
             layer,
             HUB_DIST * aw,
         );
     }
     // The middle card's name and its line come in once the row has stopped, so
     // a turn is just the cards moving.
-    if v.settled {
+    if v.words > 0.004 {
         let front = (v.row.round() as i32).rem_euclid(HUB_CARDS as i32) as usize;
-        draw_hub_words(p, v.lang, front, s, aw, ah, sw / 2.0, cy, fade);
+        draw_hub_words(
+            p,
+            v.lang,
+            front,
+            s,
+            aw,
+            ah,
+            sw / 2.0,
+            cy,
+            fade * v.words,
+        );
     }
     if let Some(quit_focus) = v.ask {
         draw_hub_ask(p, v.lang, quit_focus, s, sw, sh, fade);
