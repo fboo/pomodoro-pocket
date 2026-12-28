@@ -2547,9 +2547,12 @@ const HUB_ART_H: f32 = 387.0;
 /// how far they turn and how far the eye stands from them, all in card widths —
 /// rayui's shelf numbers, the row the app's own launcher turns.
 const HUB_W: f32 = 340.0;
+/// The middle card against `HUB_W`: it stands a little larger than the cards'
+/// own size, and comes down to `HUB_SIDE` as it turns away.
+const HUB_MID: f32 = 1.12;
 const HUB_SIDE: f32 = 0.74;
 const HUB_SPAN: f32 = 0.98;
-const HUB_TURN_DEG: f32 = 24.0;
+const HUB_TURN_DEG: f32 = 40.0;
 const HUB_DIST: f32 = 3.8;
 /// How far out a card may stand before it is drawn: a card on its way round
 /// comes in and goes out over the last half of the way, so nothing appears at
@@ -2694,7 +2697,7 @@ fn draw_hub(p: &mut Painter, v: HubView) {
     for (i, d) in order {
         let Some(tex) = faces[i] else { continue };
         let near = d.abs().min(1.0);
-        let scale = 1.0 - (1.0 - HUB_SIDE) * near;
+        let scale = HUB_MID - (HUB_MID - HUB_SIDE) * near;
         // The near edge of a turned card is the small one, as the launcher's
         // row reads: a hand that flips through it sees a shelf curving away.
         let edge = ((HUB_EDGE - d.abs()) / (HUB_EDGE - 1.0)).clamp(0.0, 1.0);
@@ -2720,8 +2723,8 @@ fn draw_hub(p: &mut Painter, v: HubView) {
             v.lang,
             front,
             s,
-            aw,
-            ah,
+            aw * HUB_MID,
+            ah * HUB_MID,
             sw / 2.0,
             cy,
             fade * v.words,
