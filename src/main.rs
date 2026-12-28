@@ -2569,12 +2569,16 @@ const HUB_EDGE: f32 = 1.5;
 /// the hub takes to come in and to go out again.
 const HUB_TURN: f32 = 0.60;
 const HUB_FADE: f32 = 0.20;
-/// The middle card's name over its picture and the line under it, and the clear
-/// space each keeps off the picture's edge — a small one, the picture being as
-/// tall as the page.
+/// The middle card's name and the line under it ride at the page's own heights,
+/// not the card's: the card stands on the home page's fruit, which leaves the
+/// name a strip above it and the line the cream strip under it.
 const HUB_TITLE: f32 = 56.0;
 const HUB_NOTE: f32 = 30.0;
-const HUB_WORD_GAP: f32 = 4.0;
+const HUB_TITLE_CY: f32 = 48.5;
+const HUB_NOTE_CY: f32 = 706.5;
+/// Where the row stands, at the home page's own fruit: the hub's middle card
+/// covers the very same tomato.
+const HUB_CY: f32 = FACE_Y + FACE_H / 2.0;
 /// The veil the quit question lays over the hub so nothing behind it argues
 /// with the question, the cream its words are written in, and the plate it
 /// stands on.
@@ -2696,7 +2700,7 @@ fn draw_hub(p: &mut Painter, v: HubView) {
         *face = p.images.get(&key);
     }
     let span = HUB_SPAN * s;
-    let cy = sh / 2.0;
+    let cy = HUB_CY * s;
     let mut order: Vec<(usize, f32)> = (0..HUB_CARDS)
         .map(|i| (i, hub_place(i, v.row)))
         .filter(|(_, d)| d.abs() < HUB_EDGE)
@@ -2733,10 +2737,8 @@ fn draw_hub(p: &mut Painter, v: HubView) {
             v.lang,
             front,
             s,
-            aw * HUB_MID,
-            ah * HUB_MID,
-            sw / 2.0,
-            cy,
+            ox + CLOCK_X * s,
+            sw / 2.0 + aw * HUB_MID / 2.0,
             fade * v.words,
         );
     }
@@ -2747,37 +2749,28 @@ fn draw_hub(p: &mut Painter, v: HubView) {
 
 /// The card in the middle: its name over the picture and its line under it,
 /// both in the cream the dark glass reads best in.
-fn draw_hub_words(
-    p: &mut Painter,
-    lang: Lang,
-    i: usize,
-    s: f32,
-    aw: f32,
-    ah: f32,
-    cx: f32,
-    cy: f32,
-    layer: f32,
-) {
+/// The middle card's name and the line under it: both stand on the countdown's
+/// own left edge, the edge the home page's digits begin at, and read from it —
+/// a line that has to come round starts there too, so the two make one column of
+/// words beside the row rather than a caption under it.
+fn draw_hub_words(p: &mut Painter, lang: Lang, i: usize, s: f32, left: f32, right: f32, layer: f32) {
     let title = HUB_TITLE * s;
     let note = HUB_NOTE * s;
     let ink = rgb(HUB_INK);
-    // Both stand at the picture's left edge and read from it: a line that has to
-    // come round starts there too, so the two read as one column of words.
-    let left = cx - aw / 2.0;
+    let room = (right - left).max(note * 4.0);
     p.text_mid(
         hub_title(lang, i),
         left,
-        cy - ah / 2.0 - HUB_WORD_GAP * s - title / 2.0,
+        HUB_TITLE_CY * s,
         title,
         Weight::Bold,
         alpha(ink, layer),
     );
-    let first = cy + ah / 2.0 + HUB_WORD_GAP * s + note * 0.5;
-    for (n, line) in wrap_text(p, hub_note(lang, i), note, aw).iter().enumerate() {
+    for (n, line) in wrap_text(p, hub_note(lang, i), note, room).iter().enumerate() {
         p.text_mid(
             line,
             left,
-            first + n as f32 * note * 1.45,
+            HUB_NOTE_CY * s + n as f32 * note * 1.45,
             note,
             Weight::Regular,
             alpha(ink, layer * 0.86),
