@@ -2539,21 +2539,25 @@ fn flash_at(since: f32) -> f32 {
 /// How many cards the hub's row holds: the timer, the music and the calendar a
 /// later version brings, and the quit.
 const HUB_CARDS: usize = 4;
-/// The cards' pictures: a tomato on a transparent border, 372×387.
-const HUB_ART_W: f32 = 372.0;
-const HUB_ART_H: f32 = 387.0;
+/// The cards' pictures, 582×607, drawn at their own size: the middle card is the
+/// picture as the design cut it, never scaled.
+const HUB_ART_W: f32 = 582.0;
+const HUB_ART_H: f32 = 607.0;
 /// The card in the middle of the hub's row, the size the two beside it show
 /// themselves at and how far their middles stand from the middle of the row,
 /// how far they turn and how far the eye stands from them, all in card widths —
 /// rayui's shelf numbers, the row the app's own launcher turns.
-const HUB_W: f32 = 332.0;
-/// The middle card against `HUB_W`: it stands a little larger than the cards'
-/// own size, and comes down to `HUB_SIDE` as it turns away.
-const HUB_MID: f32 = 1.22;
-const HUB_SIDE: f32 = 0.74;
-/// The cards beside the middle one stand a third of their own width further out
-/// than the shelf puts them, clear of the larger middle card.
-const HUB_SPAN: f32 = 0.98 + HUB_SIDE / 3.0;
+const HUB_UNIT: f32 = 332.0;
+/// The middle card against the picture: one, since it is drawn at the size the
+/// design cut it, and it comes down to a side card's size as it turns away.
+const HUB_MID: f32 = 1.0;
+/// The cards beside the middle one keep the size and the places they had: 0.74
+/// of the old 332-wide card, their middles a third of their own width further
+/// out than the shelf puts them.
+const HUB_SIDE: f32 = HUB_UNIT * 0.74 / HUB_ART_W;
+/// Where a side card's middle stands from the middle of the row, in design
+/// pixels: the old 332-wide card's own place, a third of a card further out.
+const HUB_SPAN: f32 = HUB_UNIT * (0.98 + 0.74 / 3.0);
 const HUB_TURN_DEG: f32 = 40.0;
 const HUB_DIST: f32 = 3.8;
 /// How far out a card may stand before it is drawn: a card on its way round
@@ -2566,10 +2570,11 @@ const HUB_EDGE: f32 = 1.5;
 const HUB_TURN: f32 = 0.60;
 const HUB_FADE: f32 = 0.20;
 /// The middle card's name over its picture and the line under it, and the clear
-/// space each keeps off the picture's edge.
+/// space each keeps off the picture's edge — a small one, the picture being as
+/// tall as the page.
 const HUB_TITLE: f32 = 56.0;
 const HUB_NOTE: f32 = 30.0;
-const HUB_WORD_GAP: f32 = 34.0;
+const HUB_WORD_GAP: f32 = 4.0;
 /// The veil the quit question lays over the hub so nothing behind it argues
 /// with the question, the cream its words are written in, and the plate it
 /// stands on.
@@ -2683,14 +2688,14 @@ fn draw_hub(p: &mut Painter, v: HubView) {
     // is drawn at, so no turn waits on a picture being read, and nothing about
     // a face's key changes while the row slides: a card is drawn at another
     // size, it is not another picture, and that is what made the row flicker.
-    let aw = HUB_W * s;
-    let ah = aw * HUB_ART_H / HUB_ART_W;
+    let aw = HUB_ART_W * s;
+    let ah = HUB_ART_H * s;
     let mut faces = [None; HUB_CARDS];
     for (i, face) in faces.iter_mut().enumerate() {
         let key = Key::new(hub_art(i), aw, ah, p.scale * p.dpi, 0.0, 0, Fit::Fill);
         *face = p.images.get(&key);
     }
-    let span = aw * HUB_SPAN;
+    let span = HUB_SPAN * s;
     let cy = sh / 2.0;
     let mut order: Vec<(usize, f32)> = (0..HUB_CARDS)
         .map(|i| (i, hub_place(i, v.row)))
