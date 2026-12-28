@@ -1429,9 +1429,11 @@ impl rayui::App for Pocket {
                 if press(0) {
                     self.update(Msg::HubEnter, cx);
                 } else if press(2) {
-                    self.update(Msg::HubTurn(-1), cx);
-                } else if press(3) {
+                    // Left brings the row's right-hand card to the middle, as
+                    // the pad reads on this page.
                     self.update(Msg::HubTurn(1), cx);
+                } else if press(3) {
+                    self.update(Msg::HubTurn(-1), cx);
                 }
             }
         }
@@ -2574,8 +2576,11 @@ const HUB_FADE: f32 = 0.20;
 /// name a strip above it and the line the cream strip under it.
 const HUB_TITLE: f32 = 56.0;
 const HUB_NOTE: f32 = 30.0;
-const HUB_TITLE_CY: f32 = 48.5;
-const HUB_NOTE_CY: f32 = 706.5;
+const HUB_TITLE_CY: f32 = 93.5;
+const HUB_NOTE_CY: f32 = 660.5;
+/// The step from one line of that to the next, the design's own: tighter than
+/// the settings page's leading.
+const HUB_NOTE_STEP: f32 = 35.0;
 /// Where the row stands, at the home page's own fruit: the hub's middle card
 /// covers the very same tomato.
 const HUB_CY: f32 = FACE_Y + FACE_H / 2.0;
@@ -2770,7 +2775,7 @@ fn draw_hub_words(p: &mut Painter, lang: Lang, i: usize, s: f32, left: f32, righ
         p.text_mid(
             line,
             left,
-            HUB_NOTE_CY * s + n as f32 * note * 1.45,
+            HUB_NOTE_CY * s + n as f32 * HUB_NOTE_STEP * s,
             note,
             Weight::Regular,
             alpha(ink, layer * 0.86),
