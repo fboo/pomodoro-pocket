@@ -46,11 +46,15 @@ enum Msg {
     /// B on the timer's page: opens the hub, the row of cards that picks which
     /// of the app's pages runs.
     OpenHub,
-    /// B in the hub, or a click outside its cards: shuts it on the page that
-    /// opened it.
+    /// B in the hub: shuts it on the page that opened it. On the quit card's
+    /// question it is the cancel.
     CloseHub,
-    /// The hub turned to another card: which one now stands at its front.
-    HubPick(usize),
+    /// Left or right in the hub: the row turns that many cards.
+    HubTurn(i32),
+    /// A in the hub: into the card in front, or an answer to its question.
+    HubEnter,
+    /// The quit card's question takes its focus here: false cancels, true quits.
+    HubAsk(bool),
     Leave,
     OpenLengths,
     OpenWeek,
@@ -99,9 +103,22 @@ struct Pocket {
     status_at: u64,
     /// The finished phase the toast already announced.
     last_finished: Option<Phase>,
-    /// The hub B opens on the timer's page: which card stands at its front, or
+    /// The hub B opens on the timer's page: which card stands in the middle, or
     /// None while the hub is shut.
     hub: Option<usize>,
+    /// The card the last turn left behind and how far the row has slid since,
+    /// so a turn is drawn as one move and not as a jump.
+    hub_from: usize,
+    hub_slide: f32,
+    /// How much of the hub shows: it comes in on B and goes out as it shuts.
+    hub_fade: f32,
+    /// The hub has been told to shut: it takes no keys and fades away.
+    hub_shut: bool,
+    /// The quit card's question is up, and where its focus stands.
+    hub_ask: bool,
+    hub_ask_quit: bool,
+    /// The four hub keys held a frame ago, in the order A, B, left, right.
+    hub_keys: [bool; 4],
     /// Whether the timer wears the night skin.
     night: bool,
     /// The set whose long break has been started, so its reward line stays put
@@ -272,6 +289,13 @@ impl Pocket {
         }
         // POMODORO_SCREEN=lengths|week opens straight on that screen, for the
         // screenshots the Store shows.
+        // POMODORO_HUB=0..3 opens the hub on that card, and POMODORO_HUB_ASK=1
+        // its quit question, for the pictures of it; a shipped build has neither.
+        let hub_start: Option<usize> = std::env::var("POMODORO_HUB")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|card: &usize| *card < HUB_CARDS);
+        let ask_start = std::env::var("POMODORO_HUB_ASK").is_ok_and(|v| v == "1");
         let screen = match std::env::var("POMODORO_SCREEN").as_deref() {
             Ok("lengths") => Screen::Lengths,
             Ok("week") => Screen::Week,
@@ -343,7 +367,14 @@ impl Pocket {
             toast: None,
             toast_since: 0.0,
             last_finished: None,
-            hub: None,
+            hub: hub_start,
+            hub_from: hub_start.unwrap_or(0),
+            hub_slide: 1.0,
+            hub_fade: if hub_start.is_some() { 1.0 } else { 0.0 },
+            hub_shut: false,
+            hub_ask: hub_start.is_some() && ask_start,
+            hub_ask_quit: false,
+            hub_keys: [false; 4],
             night: saved_night,
             break_started: None,
             visits: 0,
@@ -802,60 +833,32 @@ impl Pocket {
         rows.into()
     }
 
-    /// The hub B opens on the timer's page: one row of cards over the page itself
-    /// seen through dark glass, the three parallel apps and the quit. Left and
-    /// right turn the row; A goes into the card at the front, and B shuts it on
-    /// the page that opened it.
+    /// The hub B opens on the timer's page: one row of four cards over the page
+    /// itself seen through dark glass. Left and right turn the row, A goes into
+    /// the card in the middle or answers the quit card's question, and B shuts
+    /// the hub on the page that opened it.
     fn hub_layer(&self) -> Element<Msg> {
-        let lang = self.lang;
-        let pick = self.hub.unwrap_or(0);
-        let night = self.night;
-        let heading = lang.hub_choose().to_string();
-        let glass = custom(move |p, _r, _s| draw_hub_glass(p, night, &heading)).fill();
-        let mut cards = Vec::with_capacity(HUB_CARDS);
-        for i in 0..HUB_CARDS {
-            cards.push(self.hub_card(i, pick));
-        }
-        // The framework's own shelf: left and right turn it, A acts on the card
-        // at the front, and with four cards it comes round at either end.
-        let shelf = carousel(pick, cards, Msg::HubPick);
-        let swap = self.swap_ab;
-        let hints = custom(move |p, _r, _s| draw_hub_hints(p, lang, swap, night)).fill();
-        // Centre the shelf's row: the framework holds it to the card's own room,
-        // so it does not fill the screen of its own accord.
-        stack([glass, shelf, hints])
+        let to = self.hub.unwrap_or(0);
+        let slide = ease_out(self.hub_slide);
+        let row = self.hub_from as f32 + hub_delta(self.hub_from, to) as f32 * slide;
+        let view = HubView {
+            lang: self.lang,
+            night: self.night,
+            row,
+            // The cards' names and notes come in once the row has stopped, so a
+            // turn is just the cards moving.
+            settled: self.hub_slide >= 1.0,
+            fade: self.hub_fade,
+            ask: if self.hub_ask {
+                Some(self.hub_ask_quit)
+            } else {
+                None
+            },
+        };
+        custom(move |p, _r, _s| draw_hub(p, view))
             .fill()
-            .justify(Justify::Center)
             .modal()
             .on_back(Msg::CloseHub)
-    }
-
-    fn hub_card(&self, i: usize, pick: usize) -> Element<Msg> {
-        let lang = self.lang;
-        let front = i == pick;
-        let soon = matches!(i, 1 | 2);
-        let title = match i {
-            0 => lang.title(),
-            1 => lang.hub_music(),
-            2 => lang.hub_calendar(),
-            _ => lang.hub_quit(),
-        };
-        let note = match i {
-            0 => lang.hub_timer_note(),
-            1 | 2 => lang.hub_soon(),
-            _ => lang.hub_quit_note(),
-        };
-        let paint = custom(move |p, r, _s| draw_hub_card(p, r, i, front, soon, title, note)).fill();
-        let card = match i {
-            0 => paint.on_press(Msg::CloseHub),
-            3 => paint.on_press(Msg::Leave),
-            // The two the app does not have yet stand there saying so, and A
-            // over them does nothing.
-            _ => paint.disabled(true),
-        };
-        // The key carries which card stands at the front, so the shelf's baked
-        // picture of it is drawn again when the row turns.
-        card.key((i, front))
     }
 
     fn week_page(&self) -> Element<Msg> {
@@ -1006,13 +1009,15 @@ impl rayui::App for Pocket {
             lang.time_is_up(Phase::ShortBreak).into(),
             lang.finished_toast(Phase::Focus).into(),
             lang.finished_toast(Phase::ShortBreak).into(),
-            lang.hub_choose().into(),
             lang.hub_music().into(),
             lang.hub_calendar().into(),
             lang.hub_quit().into(),
-            lang.hub_soon().into(),
             lang.hub_timer_note().into(),
+            lang.hub_music_note().into(),
+            lang.hub_calendar_note().into(),
             lang.hub_quit_note().into(),
+            lang.hub_quit_ask().into(),
+            lang.hub_cancel().into(),
 
             "25 分钟".into(),
             "5 个".into(),
@@ -1153,12 +1158,72 @@ impl rayui::App for Pocket {
             Msg::OpenHub => {
                 if self.tuning {
                     self.tuning = false;
-                } else {
+                } else if self.hub.is_none() {
                     self.hub = Some(0);
+                    self.hub_from = 0;
+                    self.hub_slide = 1.0;
+                    self.hub_fade = 0.0;
+                    self.hub_shut = false;
+                    self.hub_ask = false;
+                    self.hub_ask_quit = false;
                 }
             }
-            Msg::CloseHub => self.hub = None,
-            Msg::HubPick(pick) => self.hub = Some(pick),
+            // B in the hub: over the quit card's question it is the cancel, and
+            // anywhere else it shuts the hub on the page that opened it. The
+            // hub stays up while it fades out, so the page is the page again
+            // only once the glass has gone.
+            Msg::CloseHub => {
+                if self.hub_ask {
+                    self.hub_ask = false;
+                    self.hub_ask_quit = false;
+                } else if self.hub.is_some() && !self.hub_shut {
+                    self.hub_shut = true;
+                }
+            }
+            Msg::HubTurn(step) => {
+                if let Some(from) = self.hub {
+                    if self.hub_shut || self.hub_ask {
+                        return;
+                    }
+                    let n = HUB_CARDS as i32;
+                    let to = (from as i32 + step).rem_euclid(n) as usize;
+                    if to != from {
+                        self.hub_from = from;
+                        self.hub = Some(to);
+                        self.hub_slide = 0.0;
+                    }
+                }
+            }
+            Msg::HubEnter => {
+                if self.hub_ask {
+                    let quit = self.hub_ask_quit;
+                    self.hub_ask = false;
+                    self.hub_ask_quit = false;
+                    if quit {
+                        self.update(Msg::Leave, cx);
+                    }
+                } else if let Some(card) = self.hub {
+                    if !self.hub_shut {
+                        match card {
+                            // The timer's card goes back to the page the hub
+                            // was opened from.
+                            0 => self.update(Msg::CloseHub, cx),
+                            // The quit card asks before it goes.
+                            3 => {
+                                self.hub_ask = true;
+                                self.hub_ask_quit = false;
+                            }
+                            // The two the app does not have yet open nothing.
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            Msg::HubAsk(quit) => {
+                if self.hub_ask {
+                    self.hub_ask_quit = quit;
+                }
+            }
             Msg::TuneStep(i, d) => {
                 self.tune.step(i, d);
                 self.sway = Some(cx.now);
@@ -1249,6 +1314,24 @@ impl rayui::App for Pocket {
             self.settle = 40;
             changed = true;
         }
+        // The hub comes in and goes out over a moment of its own, and its row
+        // slides from one card to the next on a curve that comes to rest.
+        if self.hub.is_some() {
+            let goal = if self.hub_shut { 0.0 } else { 1.0 };
+            let k = (step as f32 / HUB_FADE).min(1.0);
+            self.hub_fade += (goal - self.hub_fade) * k;
+            self.hub_slide = (self.hub_slide + step as f32 / HUB_TURN).min(1.0);
+            if self.hub_shut && self.hub_fade < 0.02 {
+                self.hub = None;
+                self.hub_shut = false;
+                self.hub_fade = 0.0;
+            }
+            if self.hub.is_some()
+                && ((goal - self.hub_fade).abs() > 0.002 || self.hub_slide < 1.0)
+            {
+                changed = true;
+            }
+        }
         // The settings switches slide their knobs over about a tenth of a
         // second; the rows are drawn by hand, so the app eases them itself.
         let ease = 1.0 - (-step * 18.0_f64).exp() as f32;
@@ -1271,6 +1354,7 @@ impl rayui::App for Pocket {
         // same read: no page key is bound for them, as rayui has none for L3 and
         // a bound key would put a word on the bar.
         let mut held = [false; 7];
+        let mut hub_held = self.hub_keys;
         let mut stick = 0i8;
         let mut fresh = 0u32;
         if let Some(pad) = self.pad.as_mut() {
@@ -1299,6 +1383,9 @@ impl rayui::App for Pocket {
                 Button::Start,
             ]
             .map(|b| all.down(b));
+            // The hub's own keys come off the same read, so its cards can be
+            // drawn without a focus to hand a press to.
+            hub_held = [Button::A, Button::B, Button::Left, Button::Right].map(|b| all.down(b));
             // The stick is read on its own: past `STICK` on its own axis, it is
             // pushed that way, and it is the only thing that turns the fruit.
             let lx = all.axes[0];
@@ -1320,6 +1407,32 @@ impl rayui::App for Pocket {
             }
             self.l3 = l3;
         }
+        // The hub's own keys, read only while it stands: left and right turn the
+        // row and A goes into the card in the middle, or answers the quit card's
+        // question. B reaches the hub as the framework's own back, which shuts
+        // it and cancels the question, so B is not read here.
+        if self.hub.is_some() {
+            let before = self.hub_keys;
+            let press = |i: usize| hub_held[i] && !before[i];
+            if self.hub_ask {
+                if press(0) {
+                    self.update(Msg::HubEnter, cx);
+                } else if press(2) {
+                    self.update(Msg::HubAsk(false), cx);
+                } else if press(3) {
+                    self.update(Msg::HubAsk(true), cx);
+                }
+            } else if !self.hub_shut {
+                if press(0) {
+                    self.update(Msg::HubEnter, cx);
+                } else if press(2) {
+                    self.update(Msg::HubTurn(-1), cx);
+                } else if press(3) {
+                    self.update(Msg::HubTurn(1), cx);
+                }
+            }
+        }
+        self.hub_keys = hub_held;
         // The home page's own shortcuts, none of them on the hint bar: START
         // opens the settings, SELECT the week, X puts the digits back to 00:00,
         // and the d-pad's left and right step the digits — the minutes on the
@@ -2423,161 +2536,271 @@ fn flash_at(since: f32) -> f32 {
 /// How many cards the hub's row holds: the timer, the music and the calendar a
 /// later version brings, and the quit.
 const HUB_CARDS: usize = 4;
-/// The hub's glass is the page drawn at this fraction of the screen and blown
-/// back up, so the bilinear stretch is the blur.
-const HUB_GLASS_DIV: f32 = 12.0;
-/// The hub's own picture in the painter's off-screen store.
-const HUB_GLASS: u64 = 0x6875_6201;
+/// The card in the middle of the hub's row, the size the two beside it show
+/// themselves at, and the clear space between them, as the mock draws them.
+const HUB_W: f32 = 340.0;
+const HUB_H: f32 = 420.0;
+const HUB_SIDE: f32 = 0.66;
+const HUB_GAP: f32 = 26.0;
+/// How long a turn of the row takes, and how long the hub takes to come in and
+/// to go out again.
+const HUB_TURN: f32 = 0.30;
+const HUB_FADE: f32 = 0.20;
+/// The plate each card stands on, and the veil the quit question lays over the
+/// hub so nothing behind it argues with the question.
+const HUB_PLATE: u32 = 0x00FE_F4DB;
+const HUB_VEIL: u32 = 0x0014_0B06;
+/// The tomato the cards' lettering is written in, day and night alike.
+const HUB_INK: u32 = 0x00C5_3F32;
 
-/// The hub's backdrop: the timer's page — its cream or black, the fruit's
-/// shadow and the fruit itself — drawn small and stretched back over the whole
-/// screen, then laid under a dark veil. Cheap by design: the page is flat, so a
-/// twelfth of it, blown up smoothly, is all the glass needs.
-fn draw_hub_glass(p: &mut Painter, night: bool, heading: &str) {
+/// The glass, baked by `scripts/hub-glass.py`: the timer's page — its colour,
+/// the fruit and the fruit's shadow — blurred and laid under a dark veil, at
+/// half the mock's size. Blurring the live screen every frame is what the
+/// handheld cannot afford, so the app lays this picture down and only fades it
+/// in and out.
+static HUB_GLASS_DAY: ImageSource =
+    ImageSource::bytes("hub_glass_day", include_bytes!("../assets/hub_glass_day.png"));
+static HUB_GLASS_NIGHT: ImageSource =
+    ImageSource::bytes("hub_glass_night", include_bytes!("../assets/hub_glass_night.png"));
+/// The four cards' fruit, each with its mark inside.
+static HUB_CARD_TIMER: ImageSource =
+    ImageSource::bytes("hub_card_timer", include_bytes!("../assets/hub_card_timer.png"));
+static HUB_CARD_MUSIC: ImageSource =
+    ImageSource::bytes("hub_card_music", include_bytes!("../assets/hub_card_music.png"));
+static HUB_CARD_CALENDAR: ImageSource =
+    ImageSource::bytes("hub_card_calendar", include_bytes!("../assets/hub_card_calendar.png"));
+static HUB_CARD_QUIT: ImageSource =
+    ImageSource::bytes("hub_card_quit", include_bytes!("../assets/hub_card_quit.png"));
+
+/// What the hub's paint needs: where the row stands — a card's own number while
+/// it rests, a fraction of the way to the next while it turns — how much of it
+/// shows, and the question over it while the quit card waits for its answer.
+#[derive(Clone, Copy)]
+struct HubView {
+    lang: Lang,
+    night: bool,
+    row: f32,
+    settled: bool,
+    fade: f32,
+    ask: Option<bool>,
+}
+
+fn hub_art(i: usize) -> &'static ImageSource {
+    match i {
+        0 => &HUB_CARD_TIMER,
+        1 => &HUB_CARD_MUSIC,
+        2 => &HUB_CARD_CALENDAR,
+        _ => &HUB_CARD_QUIT,
+    }
+}
+
+fn hub_title(lang: Lang, i: usize) -> &'static str {
+    match i {
+        0 => lang.title(),
+        1 => lang.hub_music(),
+        2 => lang.hub_calendar(),
+        _ => lang.hub_quit(),
+    }
+}
+
+fn hub_note(lang: Lang, i: usize) -> &'static str {
+    match i {
+        0 => lang.hub_timer_note(),
+        1 => lang.hub_music_note(),
+        2 => lang.hub_calendar_note(),
+        _ => lang.hub_quit_note(),
+    }
+}
+
+/// The cards between one and another, the short way round: left from the first
+/// card is one card back, and not three forward.
+fn hub_delta(from: usize, to: usize) -> i32 {
+    let n = HUB_CARDS as i32;
+    (to as i32 - from as i32 + n + 2).rem_euclid(n) - 2
+}
+
+/// A row that starts at once and comes to rest: the curve a turn is drawn on.
+fn ease_out(t: f32) -> f32 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u * u
+}
+
+/// Where the card `i` stands from the row's `row`, the short way round: nought
+/// in the middle, half of the way out as it turns, one when it is the small card
+/// beside the middle one.
+fn hub_place(i: usize, row: f32) -> f32 {
+    let n = HUB_CARDS as f32;
+    let mut d = (i as f32 - row).rem_euclid(n);
+    if d > n / 2.0 {
+        d -= n;
+    }
+    d
+}
+
+fn draw_hub(p: &mut Painter, v: HubView) {
     let (sw, sh) = viewport();
     let s = (sw / 1024.0).max(sh / 768.0);
     let ox = (sw - 1024.0 * s) / 2.0;
-    let px = 1.0 / HUB_GLASS_DIV;
-    let (tw, th) = ((sw * px) as u32, (sh * px) as u32);
-    let skin = skin_of(night);
-    // The fruit's pictures come off a worker thread: ask before the bake so a
-    // glass baked on the hub's first frame is drawn again once they arrive.
-    let shadow = p.images.get(&Key::new(&SHADOW, SHADOW_W * s, SHADOW_H * s, px, 0.0, 0, Fit::Fill));
-    let face = p.images.get(&Key::new(skin.face, FACE_W * s, FACE_H * s, px, 0.0, 0, Fit::Fill));
-    let ready = (shadow.is_some() as u64) << 1 | face.is_some() as u64;
-    let sig = (night as u64) << 63 | ready << 60 | ((sw as u64) << 16) | sh as u64;
-    let tex = p.paint_target_cached((HUB_GLASS, 0), tw, th, Some(sig), (0.0, 0.0), px, move |p| {
-        p.rect(0.0, 0.0, 1024.0 * s, 768.0 * s, 0.0, skin.page);
-        if let Some(shadow) = shadow {
-            p.texture(shadow, ox + SHADOW_X * s, SHADOW_Y * s, SHADOW_W * s, SHADOW_H * s, rgb(0xFFFFFF));
+    let fade = v.fade.clamp(0.0, 1.0);
+    // The glass, over the page the hub was opened from.
+    let glass = if v.night { &HUB_GLASS_NIGHT } else { &HUB_GLASS_DAY };
+    let key = Key::new(glass, 1024.0 * s, 768.0 * s, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    if let Some(tex) = p.images.get(&key) {
+        p.texture(tex, ox, 0.0, 1024.0 * s, 768.0 * s, alpha(rgb(0xFFFFFF), fade));
+    }
+    // The row: the middle card whole, one small card showing at either side,
+    // the fourth off the screen.
+    let cw = HUB_W * s;
+    let ch = HUB_H * s;
+    let span = cw / 2.0 + cw * HUB_SIDE / 2.0 + HUB_GAP * s;
+    let cy = sh / 2.0;
+    for i in 0..HUB_CARDS {
+        let d = hub_place(i, v.row);
+        if d.abs() > 1.15 {
+            continue;
         }
-        if let Some(face) = face {
-            p.texture(face, ox + HUB_X * s - FACE_W * s / 2.0, FACE_Y * s, FACE_W * s, FACE_H * s, rgb(0xFFFFFF));
+        let near = d.abs().min(1.0);
+        let scale = 1.0 - (1.0 - HUB_SIDE) * near;
+        let layer = fade * (1.0 - 0.45 * near);
+        let w = cw * scale;
+        let h = ch * scale;
+        let x = sw / 2.0 + d * span - w / 2.0;
+        let y = cy - h / 2.0;
+        p.rect(x, y, w, h, w * 0.078, alpha(rgb(HUB_PLATE), 0.97 * layer));
+        draw_hub_art(p, i, x, y, w, h, layer);
+        // The middle card carries its name over its fruit and its line under
+        // it; the small cards beside it are their fruit alone.
+        if d.abs() < 0.05 && v.settled {
+            let ink = alpha(rgb(HUB_INK), layer);
+            p.text_center(
+                hub_title(v.lang, i),
+                x + w / 2.0,
+                y + h * 0.093,
+                w * 0.082,
+                Weight::Bold,
+                ink,
+            );
+            draw_hub_note(p, v.lang, i, x, y, w, h, alpha(rgb(HUB_INK), layer * 0.78));
         }
-    });
-    // Smooth, not nearest: the stretch is the blur.
-    unsafe { ffi::SetTextureFilter(tex, 1) };
-    p.texture(tex, 0.0, 0.0, sw, sh, rgb(0xFFFFFF));
-    p.rect(0.0, 0.0, sw, sh, 0.0, alpha(rgb(0x140B06), 0.55));
-
-    // The heading above the row, and the two chevrons that say the row turns,
-    // drawn at the screen's own scale so they stay sharp over the glass. The
-    // shelf's cards keep the framework's size, so these do not scale with the
-    // screen either.
-    let cream = alpha(rgb(0xFEF4DB), 0.82);
-    p.text_center(heading, sw / 2.0, sh / 2.0 - HUB_CARD_H / 2.0 - 46.0, 30.0, Weight::Regular, cream);
-    // No chevrons either side: the shelf already shows the cards waiting
-    // there, and the keys along the bottom say that left and right turn it.
-}
-
-/// The hub's keys, in the bar's own rounds and right-aligned the way the
-/// framework lays its bar out, only over the glass rather than on a bar.
-fn draw_hub_hints(p: &mut Painter, lang: Lang, swap: bool, night: bool) {
-    let (size, radius, gap) = (21.0, 13.0, 26.0);
-    let cy = p.h - p.theme.density.bottom_bar / 2.0;
-    let skin = skin_of(night);
-    // The words read on the glass itself, which is dark in both skins, so they
-    // take the cream the headings do; the rounds keep the bar's own colours.
-    let (ink, paper) = (alpha(rgb(0xFEF4DB), 0.88), skin.page);
-    let key_ink = skin.ink;
-    let parts = [
-        (
-            rayui::shell::Glyph::Activate.text(swap).to_string(),
-            lang.hub_enter().to_string(),
-        ),
-        (
-            rayui::shell::Glyph::Back.text(swap).to_string(),
-            lang.hub_close().to_string(),
-        ),
-        ("←→".to_string(), lang.hub_turn().to_string()),
-    ];
-    let mut x = p.w - p.theme.density.margin;
-    for (glyph, text) in parts.iter().rev() {
-        let gw = glyph_width(p, glyph, radius);
-        let lw = p.measure(text, size, Weight::Regular);
-        p.text_mid(text, x - lw, cy, size, Weight::Regular, ink);
-        let right = x - lw - 8.0;
-        draw_key_round(p, glyph, right - gw / 2.0, cy, gw / 2.0, key_ink, paper);
-        x = right - gw - gap;
+    }
+    if let Some(quit_focus) = v.ask {
+        draw_hub_ask(p, v.lang, quit_focus, s, sw, sh, fade);
     }
 }
 
-/// The card the framework's shelf hands each of the hub's pictures, in screen
-/// pixels: the box the heading is laid above.
-const HUB_CARD_H: f32 = 320.0;
+/// A card's fruit, filling the width the mock gives it and standing under the
+/// card's name.
+fn draw_hub_art(p: &mut Painter, i: usize, x: f32, y: f32, w: f32, h: f32, layer: f32) {
+    let aw = w * 0.70;
+    let ah = aw * 387.0 / 372.0;
+    let key = Key::new(hub_art(i), aw, ah, p.scale * p.dpi, 0.0, 0, Fit::Fill);
+    if let Some(tex) = p.images.get(&key) {
+        p.texture(tex, x + (w - aw) / 2.0, y + h * 0.155, aw, ah, alpha(rgb(0xFFFFFF), layer));
+    }
+}
 
-fn draw_hub_card(p: &mut Painter, r: Rect, i: usize, front: bool, soon: bool, title: &str, note: &str) {
-    let radius = r.w * 0.11;
-    let plate = alpha(rgb(0xFEF4DB), 0.95);
-    p.rect(r.x, r.y, r.w, r.h, radius, plate);
-    // The card at the front is the one A acts on: it wears a line of the
-    // tomato's red a little inside its edge, where the shelf's own shadow does
-    // not smear it. A card the app has not got yet wears a lighter one.
-    if front {
-        let ink = if soon { alpha(rgb(0xC53F31), 0.45) } else { rgb(0xC53F31) };
-        let inset = 6.0;
-        p.outline(
-            r.x + inset,
-            r.y + inset,
-            r.w - inset * 2.0,
-            r.h - inset * 2.0,
-            (radius - inset).max(2.0),
-            2.5,
+/// The line under a card's fruit, wrapped to the card's width.
+fn draw_hub_note(p: &mut Painter, lang: Lang, i: usize, x: f32, y: f32, w: f32, h: f32, ink: Color) {
+    let size = w * 0.045;
+    let top = y + h * 0.155 + w * 0.70 * 387.0 / 372.0 + h * 0.045;
+    for (n, line) in wrap_text(p, hub_note(lang, i), size, w * 0.82).iter().enumerate() {
+        p.text_center(
+            line,
+            x + w / 2.0,
+            top + n as f32 * size * 1.55 + size * 0.5,
+            size,
+            Weight::Regular,
             ink,
         );
     }
-    let ink = if soon { alpha(rgb(0xC53F31), 0.40) } else { rgb(0xC53F31) };
-    let mark = r.w * 0.34;
-    let mx = r.cx();
-    let my = r.y + r.h * 0.30;
-    let tint = match i {
-        0 => rgb(0xC53F31),
-        1 => rgb(0xD98B2B),
-        2 => rgb(0x5F8F3A),
-        _ => rgb(0x7A3B30),
-    };
-    let tint = if soon { alpha(tint, 0.40) } else { tint };
-    p.rect(mx - mark / 2.0, my - mark / 2.0, mark, mark, mark * 0.28, tint);
-    draw_hub_mark(p, i, mx, my, mark, rgb(0xFEF4DB));
-
-    let title_size = r.w * 0.145;
-    p.text_center(title, mx, r.y + r.h * 0.60, title_size, Weight::Regular, ink);
-    let note_size = r.w * 0.075;
-    if soon {
-        // The word wears a rim, so it reads as a state and not as a subtitle.
-        let w = p.measure(note, note_size, Weight::Regular) + note_size * 1.6;
-        let h = note_size * 2.1;
-        p.outline(mx - w / 2.0, r.y + r.h * 0.715 - h / 2.0, w, h, h / 2.0, 1.0, alpha(rgb(0xC53F31), 0.33));
-    }
-    p.text_center(note, mx, r.y + r.h * 0.715, note_size, Weight::Regular, alpha(ink, 0.69));
 }
 
-/// Each card's mark, in the cream the plate is not: the dial, a note, a sheet
-/// of the calendar, and the power's own sign.
-fn draw_hub_mark(p: &mut Painter, i: usize, cx: f32, cy: f32, size: f32, c: Color) {
-    match i {
-        0 => {
-            p.ring(cx, cy, size * 0.21, size * 0.29, 0.0, 360.0, c);
-            p.line(cx, cy, cx, cy - size * 0.17, size * 0.06, c);
-            p.line(cx, cy, cx + size * 0.14, cy + size * 0.10, size * 0.06, c);
-        }
-        1 => {
-            p.circle(cx - size * 0.13, cy + size * 0.17, size * 0.11, c);
-            p.line(cx - size * 0.02, cy + size * 0.17, cx - size * 0.02, cy - size * 0.24, size * 0.06, c);
-            p.line(cx - size * 0.02, cy - size * 0.24, cx + size * 0.16, cy - size * 0.12, size * 0.055, c);
-        }
-        2 => {
-            let (w, h) = (size * 0.46, size * 0.40);
-            p.outline(cx - w / 2.0, cy - h / 2.0, w, h, size * 0.07, size * 0.05, c);
-            p.line(cx - w / 2.0, cy - h * 0.16, cx + w / 2.0, cy - h * 0.16, size * 0.05, c);
-            p.circle(cx - w * 0.22, cy + h * 0.20, size * 0.035, c);
-            p.circle(cx + w * 0.22, cy + h * 0.20, size * 0.035, c);
-        }
-        _ => {
-            p.ring(cx, cy + size * 0.02, size * 0.16, size * 0.24, -125.0, 125.0, c);
-            p.line(cx, cy - size * 0.26, cx, cy, size * 0.06, c);
+/// The quit card's question: the hub dimmed, a plate over it holding the words
+/// and the two answers, the one the keys stand on drawn solid.
+fn draw_hub_ask(p: &mut Painter, lang: Lang, quit_focus: bool, s: f32, sw: f32, sh: f32, fade: f32) {
+    let ink = rgb(HUB_INK);
+    let plate = rgb(HUB_PLATE);
+    p.rect(0.0, 0.0, sw, sh, 0.0, alpha(rgb(HUB_VEIL), 0.42 * fade));
+    let w = 460.0 * s;
+    let h = 250.0 * s;
+    let x = (sw - w) / 2.0;
+    let y = (sh - h) / 2.0;
+    p.rect(x, y, w, h, 26.0 * s, alpha(plate, fade));
+    p.text_center(
+        lang.hub_quit_ask(),
+        sw / 2.0,
+        y + h * 0.32,
+        32.0 * s,
+        Weight::Bold,
+        alpha(ink, fade),
+    );
+    let bw = 150.0 * s;
+    let bh = 58.0 * s;
+    let gap = 26.0 * s;
+    let by = y + h - 44.0 * s - bh / 2.0;
+    for (n, (text, on)) in [(lang.hub_cancel(), !quit_focus), (lang.hub_quit(), quit_focus)]
+        .iter()
+        .enumerate()
+    {
+        let left = if n == 0 {
+            sw / 2.0 - bw - gap / 2.0
+        } else {
+            sw / 2.0 + gap / 2.0
+        };
+        if *on {
+            p.rect(left, by - bh / 2.0, bw, bh, bh / 2.0, alpha(ink, fade));
+            p.text_center(text, left + bw / 2.0, by, 24.0 * s, Weight::Bold, alpha(plate, fade));
+        } else {
+            p.outline(left, by - bh / 2.0, bw, bh, bh / 2.0, 2.0 * s, alpha(ink, fade));
+            p.text_center(text, left + bw / 2.0, by, 24.0 * s, Weight::Regular, alpha(ink, fade));
         }
     }
+}
+
+/// One line of text broken to fit `room`: at the last stop or comma when one is
+/// inside the line, else at the last space, else between characters. A line
+/// broken after a comma reads the way the card's note was written.
+fn wrap_text(p: &mut Painter, text: &str, size: f32, room: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    // Where this line may still be broken: after its last stop, and after its
+    // last space when there was no stop.
+    let mut stop = 0usize;
+    let mut space = 0usize;
+    for ch in text.chars() {
+        let wide = p.measure(&format!("{line}{ch}"), size, Weight::Regular);
+        if wide > room && !line.is_empty() {
+            let cut = if stop > 0 {
+                stop
+            } else if space > 0 {
+                space
+            } else {
+                0
+            };
+            if cut > 0 {
+                let head: String = line.chars().take(cut).collect();
+                let rest: String = line.chars().skip(cut).collect();
+                lines.push(head.trim_end().to_string());
+                line = rest;
+            } else {
+                lines.push(std::mem::take(&mut line));
+            }
+            stop = 0;
+            space = 0;
+        }
+        let at = line.chars().count() + 1;
+        if matches!(ch, '，' | '。' | '、' | '；' | '！' | '？') {
+            stop = at;
+            space = 0;
+        } else if ch == ' ' {
+            space = at;
+        }
+        line.push(ch);
+    }
+    if !line.is_empty() {
+        lines.push(line.trim_end().to_string());
+    }
+    lines
 }
 
 fn draw_digit_hints(

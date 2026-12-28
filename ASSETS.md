@@ -17,6 +17,8 @@
 | `assets/tomato_shadow.png`, the soft shadow the fruit rests on | drawn for this project, embedded in the program | same as the project (MIT) | — |
 | `assets/switch_moon.png` and `assets/switch_sun.png`, the day and night switch as each page shows it, with the red cuts `switch_moon_lit.png` and `switch_sun_lit.png` the focus turns them | drawn for this project, embedded in the program | same as the project (MIT) | — |
 | `assets/icon_reset.png`, `icon_skip.png`, `icon_cog.png` and `icon_stats.png`, the four capsules beside the action, each with the red cut (`_lit`) its focus shows | drawn for this project, embedded in the program | same as the project (MIT) | — |
+| `assets/hub_card_timer.png`, `hub_card_music.png`, `hub_card_calendar.png` and `hub_card_quit.png`, the four cards the hub's row shows, each a tomato with its mark inside, drawn at 360×375 on a transparent border | drawn for this project, embedded in the program | same as the project (MIT) | — |
+| `assets/hub_glass_day.png` and `assets/hub_glass_night.png`, the timer's page blurred under a dark veil, the glass the hub stands on, baked at 512×384 by `scripts/hub-glass.py` | made from this project's own page and fruit by that script, embedded in the program | same as the project (MIT) | — |
 | `store/s1.png`–`store/s5.png` | screenshots of this app at 1024×768 | same as the project (MIT) | — |
 
 No third-party game art, music or sound effects are included.

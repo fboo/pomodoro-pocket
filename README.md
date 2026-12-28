@@ -103,6 +103,7 @@ Run these from the repository root.
 | `./scripts/dev.sh test` | Runs the unit tests for the countdown, the lengths, the chime, the save file and the date math; needs no window. |
 | `./scripts/dev.sh package` | Builds the packages declared in `gizlet.toml` into `dist/`. The device target needs zig and `GIZLET_RAYLIB_LIB`; CI does it on `ubuntu-24.04-arm`. |
 | `./scripts/dev.sh shots` | Re-renders the five `store/s*.png` screenshots at 1024×768 through rayui's scripted input, on a host with a display. |
+| `python3 scripts/hub-glass.py` | Bakes `assets/hub_glass_day.png` and `assets/hub_glass_night.png`, the blurred page the hub stands on; run it after the timer's page or its fruit changes. |
 | `python3 scripts/bump.py 0.3.0` | Sets the version in `Cargo.toml` and `gizlet.toml` together. The screen reads it at build time and the Store reads `gizlet.toml`, so `build.rs` refuses to build when the two disagree. |
 
 `POMODORO_DEMO="focus,754,3,2,1,focus"` opens the app on a given moment — phase,

@@ -382,36 +382,6 @@ impl Lang {
 
     /// The hub's cards: the two apps a later version brings, and the quit that
     /// stands where the leave dialog used to.
-    pub fn hub_choose(self) -> &'static str {
-        match self {
-            Lang::En => "Choose an app",
-            Lang::Zh => "选择功能",
-        }
-    }
-
-    /// The hub's keys on the glass: A goes in, B shuts it, left and right turn
-    /// the row.
-    pub fn hub_enter(self) -> &'static str {
-        match self {
-            Lang::En => "Open",
-            Lang::Zh => "进入",
-        }
-    }
-
-    pub fn hub_close(self) -> &'static str {
-        match self {
-            Lang::En => "Close",
-            Lang::Zh => "关闭",
-        }
-    }
-
-    pub fn hub_turn(self) -> &'static str {
-        match self {
-            Lang::En => "Turn",
-            Lang::Zh => "切换",
-        }
-    }
-
     pub fn hub_music(self) -> &'static str {
         match self {
             Lang::En => "Pomodoro music",
@@ -433,17 +403,26 @@ impl Lang {
         }
     }
 
-    pub fn hub_soon(self) -> &'static str {
+    /// The line under each card's fruit.
+    pub fn hub_timer_note(self) -> &'static str {
         match self {
-            Lang::En => "Coming soon",
-            Lang::Zh => "敬请期待",
+            Lang::En => "25 minute focus and a 5 minute break by default, with a \
+                         15 minute long break after every four rounds.",
+            Lang::Zh => "默认 25 分钟专注、5 分钟短休，每完成四轮再给 15 分钟长休。",
         }
     }
 
-    pub fn hub_timer_note(self) -> &'static str {
+    pub fn hub_music_note(self) -> &'static str {
         match self {
-            Lang::En => "Focus · short · long",
-            Lang::Zh => "专注 · 短休 · 长休",
+            Lang::En => "A free music player from the net that also plays local MP3s",
+            Lang::Zh => "在线免费音乐播放器，可放本地MP3",
+        }
+    }
+
+    pub fn hub_calendar_note(self) -> &'static str {
+        match self {
+            Lang::En => "Lunar terms, study plans and the timer's record",
+            Lang::Zh => "农历节气，学习计划与番茄钟打卡记录",
         }
     }
 
@@ -454,4 +433,18 @@ impl Lang {
         }
     }
 
+    /// The quit card's question, and the two answers under it.
+    pub fn hub_quit_ask(self) -> &'static str {
+        match self {
+            Lang::En => "Quit now?",
+            Lang::Zh => "确认退出？",
+        }
+    }
+
+    pub fn hub_cancel(self) -> &'static str {
+        match self {
+            Lang::En => "Stay",
+            Lang::Zh => "取消",
+        }
+    }
 }
