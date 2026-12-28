@@ -2546,25 +2546,30 @@ const HUB_ART_H: f32 = 387.0;
 /// themselves at and how far their middles stand from the middle of the row,
 /// how far they turn and how far the eye stands from them, all in card widths —
 /// rayui's shelf numbers, the row the app's own launcher turns.
-const HUB_W: f32 = 340.0;
+const HUB_W: f32 = 332.0;
 /// The middle card against `HUB_W`: it stands a little larger than the cards'
 /// own size, and comes down to `HUB_SIDE` as it turns away.
-const HUB_MID: f32 = 1.12;
+const HUB_MID: f32 = 1.22;
 const HUB_SIDE: f32 = 0.74;
-const HUB_SPAN: f32 = 0.98;
+/// The cards beside the middle one stand a third of their own width further out
+/// than the shelf puts them, clear of the larger middle card.
+const HUB_SPAN: f32 = 0.98 + HUB_SIDE / 3.0;
 const HUB_TURN_DEG: f32 = 40.0;
 const HUB_DIST: f32 = 3.8;
 /// How far out a card may stand before it is drawn: a card on its way round
 /// comes in and goes out over the last half of the way, so nothing appears at
 /// the edge of the row and no card waits for the row to stop.
 const HUB_EDGE: f32 = 1.5;
-/// How long a turn of the row takes, and how long the hub takes to come in and
-/// to go out again.
-const HUB_TURN: f32 = 0.30;
+/// How long a turn of the row takes — twice as long as it first did, so the
+/// middle card has the time to come down to a side card's size — and how long
+/// the hub takes to come in and to go out again.
+const HUB_TURN: f32 = 0.60;
 const HUB_FADE: f32 = 0.20;
-/// The middle card's name over its picture and the line under it.
+/// The middle card's name over its picture and the line under it, and the clear
+/// space each keeps off the picture's edge.
 const HUB_TITLE: f32 = 56.0;
 const HUB_NOTE: f32 = 30.0;
+const HUB_WORD_GAP: f32 = 34.0;
 /// The veil the quit question lays over the hub so nothing behind it argues
 /// with the question, the cream its words are written in, and the plate it
 /// stands on.
@@ -2754,12 +2759,12 @@ fn draw_hub_words(
     p.text_center(
         hub_title(lang, i),
         cx,
-        cy - ah / 2.0 - 18.0 * s - title / 2.0,
+        cy - ah / 2.0 - HUB_WORD_GAP * s - title / 2.0,
         title,
         Weight::Bold,
         alpha(ink, layer),
     );
-    let first = cy + ah / 2.0 + 18.0 * s + note * 0.5;
+    let first = cy + ah / 2.0 + HUB_WORD_GAP * s + note * 0.5;
     for (n, line) in wrap_text(p, hub_note(lang, i), note, aw).iter().enumerate() {
         p.text_center(
             line,
