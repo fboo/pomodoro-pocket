@@ -834,12 +834,13 @@ impl rayui::App for Pocket {
         self.lang.title().into()
     }
 
-    /// rayui plays its own interface sounds — a move's tick, a confirm's two
-    /// notes, a back's falling pair — beside the chime's own key click, so the
-    /// player's「按键音效」switch has to gate them too. Otherwise turning the
-    /// click off still leaves a press heard.
+    /// rayui keeps its own interface sounds — a move's 1568Hz tick, a confirm's
+    /// two notes, a back's falling pair. This app's「按键音效」is the chime's
+    /// single 1318.5Hz click on every new press, so leaving rayui's on would
+    /// stack two sounds on one press (three on A or B). They stay silent: one
+    /// press, one sound, and that one follows the player's switch.
     fn sounds(&self) -> bool {
-        self.timer.settings.key_sound
+        false
     }
 
     /// The timer sits on the fruit's red; the settings and stats pages keep
