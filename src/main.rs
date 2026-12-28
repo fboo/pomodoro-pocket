@@ -43,8 +43,14 @@ enum Msg {
     Toggle,
     Skip,
     Reset,
-    AskLeave,
-    Stay,
+    /// B on the timer's page: opens the hub, the row of cards that picks which
+    /// of the app's pages runs.
+    OpenHub,
+    /// B in the hub, or a click outside its cards: shuts it on the page that
+    /// opened it.
+    CloseHub,
+    /// The hub turned to another card: which one now stands at its front.
+    HubPick(usize),
     Leave,
     OpenLengths,
     OpenWeek,
@@ -93,7 +99,9 @@ struct Pocket {
     status_at: u64,
     /// The finished phase the toast already announced.
     last_finished: Option<Phase>,
-    confirm_leave: bool,
+    /// The hub B opens on the timer's page: which card stands at its front, or
+    /// None while the hub is shut.
+    hub: Option<usize>,
     /// Whether the timer wears the night skin.
     night: bool,
     /// The set whose long break has been started, so its reward line stays put
@@ -335,7 +343,7 @@ impl Pocket {
             toast: None,
             toast_since: 0.0,
             last_finished: None,
-            confirm_leave: false,
+            hub: None,
             night: saved_night,
             break_started: None,
             visits: 0,
@@ -441,7 +449,7 @@ impl Pocket {
             tilt: self.tilt,
             poke: self.poke_tilt,
             reveal: self.reveal,
-            home_ring: self.home_ring && !self.confirm_leave,
+            home_ring: self.home_ring && self.hub.is_none(),
             flash: self.flash_now,
         };
         let spot = self.spot.clone();
@@ -794,6 +802,62 @@ impl Pocket {
         rows.into()
     }
 
+    /// The hub B opens on the timer's page: one row of cards over the page itself
+    /// seen through dark glass, the three parallel apps and the quit. Left and
+    /// right turn the row; A goes into the card at the front, and B shuts it on
+    /// the page that opened it.
+    fn hub_layer(&self) -> Element<Msg> {
+        let lang = self.lang;
+        let pick = self.hub.unwrap_or(0);
+        let night = self.night;
+        let heading = lang.hub_choose().to_string();
+        let glass = custom(move |p, _r, _s| draw_hub_glass(p, night, &heading)).fill();
+        let mut cards = Vec::with_capacity(HUB_CARDS);
+        for i in 0..HUB_CARDS {
+            cards.push(self.hub_card(i, pick));
+        }
+        // The framework's own shelf: left and right turn it, A acts on the card
+        // at the front, and with four cards it comes round at either end.
+        let shelf = carousel(pick, cards, Msg::HubPick);
+        let swap = self.swap_ab;
+        let hints = custom(move |p, _r, _s| draw_hub_hints(p, lang, swap, night)).fill();
+        // Centre the shelf's row: the framework holds it to the card's own room,
+        // so it does not fill the screen of its own accord.
+        stack([glass, shelf, hints])
+            .fill()
+            .justify(Justify::Center)
+            .modal()
+            .on_back(Msg::CloseHub)
+    }
+
+    fn hub_card(&self, i: usize, pick: usize) -> Element<Msg> {
+        let lang = self.lang;
+        let front = i == pick;
+        let soon = matches!(i, 1 | 2);
+        let title = match i {
+            0 => lang.title(),
+            1 => lang.hub_music(),
+            2 => lang.hub_calendar(),
+            _ => lang.hub_quit(),
+        };
+        let note = match i {
+            0 => lang.hub_timer_note(),
+            1 | 2 => lang.hub_soon(),
+            _ => lang.hub_quit_note(),
+        };
+        let paint = custom(move |p, r, _s| draw_hub_card(p, r, i, front, soon, title, note)).fill();
+        let card = match i {
+            0 => paint.on_press(Msg::CloseHub),
+            3 => paint.on_press(Msg::Leave),
+            // The two the app does not have yet stand there saying so, and A
+            // over them does nothing.
+            _ => paint.disabled(true),
+        };
+        // The key carries which card stands at the front, so the shelf's baked
+        // picture of it is drawn again when the row turns.
+        card.key((i, front))
+    }
+
     fn week_page(&self) -> Element<Msg> {
         let lang = self.lang;
         let week = self.week();
@@ -864,27 +928,16 @@ impl rayui::App for Pocket {
         let mut colors = ColorScheme::dark();
         colors.background_top = skin.page;
         colors.background_bottom = skin.page;
-        // The leave dialog is a card on this page's surface: while the card is
-        // closed the page keeps a red of its own, so the buttons never read
-        // against it. Open, the card wears the tomato red and the buttons turn
-        // over: the focused one a cream pill with red lettering, the other a
-        // deeper red, both reading on the page's own red.
-        colors.surface = if self.confirm_leave {
-            rgb(0xC53F31)
-        } else if self.night {
-            rgb(0x2A0C08)
-        } else {
-            rgb(0xC53F32)
-        };
-        colors.surface_variant = if self.confirm_leave { rgb(0x962D24) } else { skin.page };
+        colors.surface = if self.night { rgb(0x2A0C08) } else { rgb(0xC53F32) };
+        colors.surface_variant = skin.page;
         colors.outline = RIM;
         // The hint bar writes in on_surface: red reads on cream and on black.
-        colors.on_surface = if self.confirm_leave { rgb(0xFEF4DB) } else { skin.ink };
+        colors.on_surface = skin.ink;
         colors.on_surface_variant = skin.ink;
         colors.faint = skin.ink;
-        colors.primary = if self.confirm_leave { LETTERED_PILL } else { skin.pill };
+        colors.primary = skin.pill;
         colors.primary_bright = rgb(0xFFFFFF);
-        colors.on_primary = if self.confirm_leave { rgb(0xC53F31) } else { skin.pill_ink };
+        colors.on_primary = skin.pill_ink;
         colors.success = skin.ink;
         // The framework draws the hint bar, the focus ring and the capsules' own
         // lettering in these colours: the greeting takes their alpha with it, so
@@ -913,12 +966,6 @@ impl rayui::App for Pocket {
         // The capsules' lettering, as the mocks set it.
         theme.typography.label =
             TextStyle::new(BUTTON_TEXT * viewport().0 / 1024.0, Weight::Regular);
-        // The leave dialog keeps its question in the card's content, centered
-        // and at the buttons' size, so the title line it leaves empty shrinks
-        // away rather than holding a band of blank card above the question.
-        if self.confirm_leave {
-            theme.typography.title = TextStyle::new(1.0, Weight::Regular);
-        }
         theme
     }
 
@@ -959,9 +1006,13 @@ impl rayui::App for Pocket {
             lang.time_is_up(Phase::ShortBreak).into(),
             lang.finished_toast(Phase::Focus).into(),
             lang.finished_toast(Phase::ShortBreak).into(),
-            lang.leave_title().into(),
-            lang.stay().into(),
-            lang.leave().into(),
+            lang.hub_choose().into(),
+            lang.hub_music().into(),
+            lang.hub_calendar().into(),
+            lang.hub_quit().into(),
+            lang.hub_soon().into(),
+            lang.hub_timer_note().into(),
+            lang.hub_quit_note().into(),
 
             "25 分钟".into(),
             "5 个".into(),
@@ -1001,7 +1052,7 @@ impl rayui::App for Pocket {
             Screen::Week => self.week_page(),
         };
         let back = match self.screen {
-            Screen::Timer => Msg::AskLeave,
+            Screen::Timer => Msg::OpenHub,
             _ => Msg::BackToTimer,
         };
         let title = match self.screen {
@@ -1022,10 +1073,10 @@ impl rayui::App for Pocket {
             // action's 140 wide capsule is flush with their column.
             page = page.margin(COLUMN_MARGIN * viewport().0 / 1024.0);
         }
-        if self.tune_gate && self.tuning && !self.confirm_leave && self.screen == Screen::Timer {
+        if self.tune_gate && self.tuning && self.hub.is_none() && self.screen == Screen::Timer {
             page = page.overlay(Some(self.tune_side(viewport().0 / 1024.0)));
         }
-        if self.screen == Screen::Timer && !self.timer.running && !self.confirm_leave && !self.tuning {
+        if self.screen == Screen::Timer && !self.timer.running && self.hub.is_none() && !self.tuning {
             // The arrows are the digit keys now, and the framework has one word
             // for its whole Adjust pair: the two are lettered on the bar here, in
             // the bar's own size, pills and colours.
@@ -1050,24 +1101,8 @@ impl rayui::App for Pocket {
                 custom(move |p, _r, _s| draw_digit_hints(p, &keys, &words, ink, paper)).fill(),
             ));
         }
-        if self.confirm_leave && self.screen == Screen::Timer {
-            page.overlay(Some(
-                // The question sits in the card's middle at the buttons' own
-                // size. The first action takes the focus and the primary style,
-                // and the row shows it last: confirm on the right, cancel on
-                // the left, both in the dialog's own styles.
-                dialog("", "")
-                    .content(
-                        text(lang.leave_title())
-                            .style(Type::Label)
-                            .text_align(Align::Center)
-                            .fill_width(),
-                    )
-                    .action(lang.leave(), Msg::Leave)
-                    .action(lang.stay(), Msg::Stay)
-                    .on_back(Msg::Stay)
-                    .into(),
-            ))
+        if self.hub.is_some() && self.screen == Screen::Timer {
+            page.overlay(Some(self.hub_layer()))
         } else {
             page
         }
@@ -1115,13 +1150,15 @@ impl rayui::App for Pocket {
                 self.saved.night = self.night;
                 let _ = store::save(&self.saved);
             }
-            Msg::AskLeave => {
+            Msg::OpenHub => {
                 if self.tuning {
                     self.tuning = false;
                 } else {
-                    self.confirm_leave = true;
+                    self.hub = Some(0);
                 }
             }
+            Msg::CloseHub => self.hub = None,
+            Msg::HubPick(pick) => self.hub = Some(pick),
             Msg::TuneStep(i, d) => {
                 self.tune.step(i, d);
                 self.sway = Some(cx.now);
@@ -1137,17 +1174,16 @@ impl rayui::App for Pocket {
                 });
             }
             Msg::TuneClose => self.tuning = false,
-            Msg::Stay => self.confirm_leave = false,
             Msg::Leave => {
                 self.persist();
                 cx.quit();
             }
             Msg::OpenLengths => {
-                self.confirm_leave = false;
+                self.hub = None;
                 self.screen = Screen::Lengths;
             }
             Msg::OpenWeek => {
-                self.confirm_leave = false;
+                self.hub = None;
                 self.screen = Screen::Week;
             }
             // A press sends the fruit half a turn the way it was pressed: left
@@ -1162,7 +1198,7 @@ impl rayui::App for Pocket {
                 if self.sheet_key.is_some_and(|at| cx.now - at < 0.15) {
                     self.sheet_key = None;
                 } else {
-                    self.confirm_leave = false;
+                    self.hub = None;
                     self.screen = Screen::Timer;
                     self.visits += 1;
                     self.sway = Some(cx.now);
@@ -1291,7 +1327,7 @@ impl rayui::App for Pocket {
         // arrows keep the pad's held repeats. The stick, not the arrows, turns
         // the fruit: a push sends it half a turn and another follows while the
         // stick stays out, until it comes back to the middle.
-        let home = self.screen == Screen::Timer && !self.confirm_leave && !self.tuning;
+        let home = self.screen == Screen::Timer && self.hub.is_none() && !self.tuning;
         self.turn = if home { [held[0] || stick < 0, held[1] || stick > 0] } else { [false, false] };
         if home {
             if held[6] && !self.keys[6] {
@@ -1483,7 +1519,7 @@ impl rayui::App for Pocket {
         // so a pad put down leaves the page ready to start or pause. The spot the
         // page's painter recorded says where the focus is; a fresh page, another
         // screen and the leave card all count as home.
-        let spot = if self.screen == Screen::Timer && !self.confirm_leave { self.spot.get() } else { -1 };
+        let spot = if self.screen == Screen::Timer && self.hub.is_none() { self.spot.get() } else { -1 };
         if spot < 0 {
             self.parked = None;
         } else {
@@ -1551,7 +1587,7 @@ impl rayui::App for Pocket {
         // the timer, the way the pad's back does.
         if self.screen != Screen::Timer && right_clicked() {
             self.screen = Screen::Timer;
-            self.confirm_leave = false;
+            self.hub = None;
             self.sway = Some(cx.now);
             changed = true;
         }
@@ -1705,7 +1741,6 @@ const HINT_INK: Color = rgba(0xC53F31, 0x80);
 const DOT_OFF: Color = rgb(0x777777);
 /// The leave card's buttons: the focused one filled with the page's cream and
 /// lettered in the card's red, the other one of the card's deeper reds.
-const LETTERED_PILL: Color = rgb(0xFEF4DA);
 
 /// The night: a black page around a darker fruit, the same red lettering.
 const NIGHT: Skin = Skin {
@@ -2385,6 +2420,166 @@ fn flash_at(since: f32) -> f32 {
 /// round, then twenty-eight clear of the next word. Taking the same step here
 /// leaves the arrows' gap from the words the framework drew the same as the gap
 /// between those words, which is what the mocks draw.
+/// How many cards the hub's row holds: the timer, the music and the calendar a
+/// later version brings, and the quit.
+const HUB_CARDS: usize = 4;
+/// The hub's glass is the page drawn at this fraction of the screen and blown
+/// back up, so the bilinear stretch is the blur.
+const HUB_GLASS_DIV: f32 = 12.0;
+/// The hub's own picture in the painter's off-screen store.
+const HUB_GLASS: u64 = 0x6875_6201;
+
+/// The hub's backdrop: the timer's page — its cream or black, the fruit's
+/// shadow and the fruit itself — drawn small and stretched back over the whole
+/// screen, then laid under a dark veil. Cheap by design: the page is flat, so a
+/// twelfth of it, blown up smoothly, is all the glass needs.
+fn draw_hub_glass(p: &mut Painter, night: bool, heading: &str) {
+    let (sw, sh) = viewport();
+    let s = (sw / 1024.0).max(sh / 768.0);
+    let ox = (sw - 1024.0 * s) / 2.0;
+    let px = 1.0 / HUB_GLASS_DIV;
+    let (tw, th) = ((sw * px) as u32, (sh * px) as u32);
+    let skin = skin_of(night);
+    // The fruit's pictures come off a worker thread: ask before the bake so a
+    // glass baked on the hub's first frame is drawn again once they arrive.
+    let shadow = p.images.get(&Key::new(&SHADOW, SHADOW_W * s, SHADOW_H * s, px, 0.0, 0, Fit::Fill));
+    let face = p.images.get(&Key::new(skin.face, FACE_W * s, FACE_H * s, px, 0.0, 0, Fit::Fill));
+    let ready = (shadow.is_some() as u64) << 1 | face.is_some() as u64;
+    let sig = (night as u64) << 63 | ready << 60 | ((sw as u64) << 16) | sh as u64;
+    let tex = p.paint_target_cached((HUB_GLASS, 0), tw, th, Some(sig), (0.0, 0.0), px, move |p| {
+        p.rect(0.0, 0.0, 1024.0 * s, 768.0 * s, 0.0, skin.page);
+        if let Some(shadow) = shadow {
+            p.texture(shadow, ox + SHADOW_X * s, SHADOW_Y * s, SHADOW_W * s, SHADOW_H * s, rgb(0xFFFFFF));
+        }
+        if let Some(face) = face {
+            p.texture(face, ox + HUB_X * s - FACE_W * s / 2.0, FACE_Y * s, FACE_W * s, FACE_H * s, rgb(0xFFFFFF));
+        }
+    });
+    // Smooth, not nearest: the stretch is the blur.
+    unsafe { ffi::SetTextureFilter(tex, 1) };
+    p.texture(tex, 0.0, 0.0, sw, sh, rgb(0xFFFFFF));
+    p.rect(0.0, 0.0, sw, sh, 0.0, alpha(rgb(0x140B06), 0.55));
+
+    // The heading above the row, and the two chevrons that say the row turns,
+    // drawn at the screen's own scale so they stay sharp over the glass. The
+    // shelf's cards keep the framework's size, so these do not scale with the
+    // screen either.
+    let cream = alpha(rgb(0xFEF4DB), 0.82);
+    p.text_center(heading, sw / 2.0, sh / 2.0 - HUB_CARD_H / 2.0 - 46.0, 30.0, Weight::Regular, cream);
+    // No chevrons either side: the shelf already shows the cards waiting
+    // there, and the keys along the bottom say that left and right turn it.
+}
+
+/// The hub's keys, in the bar's own rounds and right-aligned the way the
+/// framework lays its bar out, only over the glass rather than on a bar.
+fn draw_hub_hints(p: &mut Painter, lang: Lang, swap: bool, night: bool) {
+    let (size, radius, gap) = (21.0, 13.0, 26.0);
+    let cy = p.h - p.theme.density.bottom_bar / 2.0;
+    let skin = skin_of(night);
+    // The words read on the glass itself, which is dark in both skins, so they
+    // take the cream the headings do; the rounds keep the bar's own colours.
+    let (ink, paper) = (alpha(rgb(0xFEF4DB), 0.88), skin.page);
+    let key_ink = skin.ink;
+    let parts = [
+        (
+            rayui::shell::Glyph::Activate.text(swap).to_string(),
+            lang.hub_enter().to_string(),
+        ),
+        (
+            rayui::shell::Glyph::Back.text(swap).to_string(),
+            lang.hub_close().to_string(),
+        ),
+        ("←→".to_string(), lang.hub_turn().to_string()),
+    ];
+    let mut x = p.w - p.theme.density.margin;
+    for (glyph, text) in parts.iter().rev() {
+        let gw = glyph_width(p, glyph, radius);
+        let lw = p.measure(text, size, Weight::Regular);
+        p.text_mid(text, x - lw, cy, size, Weight::Regular, ink);
+        let right = x - lw - 8.0;
+        draw_key_round(p, glyph, right - gw / 2.0, cy, gw / 2.0, key_ink, paper);
+        x = right - gw - gap;
+    }
+}
+
+/// The card the framework's shelf hands each of the hub's pictures, in screen
+/// pixels: the box the heading is laid above.
+const HUB_CARD_H: f32 = 320.0;
+
+fn draw_hub_card(p: &mut Painter, r: Rect, i: usize, front: bool, soon: bool, title: &str, note: &str) {
+    let radius = r.w * 0.11;
+    let plate = alpha(rgb(0xFEF4DB), 0.95);
+    p.rect(r.x, r.y, r.w, r.h, radius, plate);
+    // The card at the front is the one A acts on: it wears a line of the
+    // tomato's red a little inside its edge, where the shelf's own shadow does
+    // not smear it. A card the app has not got yet wears a lighter one.
+    if front {
+        let ink = if soon { alpha(rgb(0xC53F31), 0.45) } else { rgb(0xC53F31) };
+        let inset = 6.0;
+        p.outline(
+            r.x + inset,
+            r.y + inset,
+            r.w - inset * 2.0,
+            r.h - inset * 2.0,
+            (radius - inset).max(2.0),
+            2.5,
+            ink,
+        );
+    }
+    let ink = if soon { alpha(rgb(0xC53F31), 0.40) } else { rgb(0xC53F31) };
+    let mark = r.w * 0.34;
+    let mx = r.cx();
+    let my = r.y + r.h * 0.30;
+    let tint = match i {
+        0 => rgb(0xC53F31),
+        1 => rgb(0xD98B2B),
+        2 => rgb(0x5F8F3A),
+        _ => rgb(0x7A3B30),
+    };
+    let tint = if soon { alpha(tint, 0.40) } else { tint };
+    p.rect(mx - mark / 2.0, my - mark / 2.0, mark, mark, mark * 0.28, tint);
+    draw_hub_mark(p, i, mx, my, mark, rgb(0xFEF4DB));
+
+    let title_size = r.w * 0.145;
+    p.text_center(title, mx, r.y + r.h * 0.60, title_size, Weight::Regular, ink);
+    let note_size = r.w * 0.075;
+    if soon {
+        // The word wears a rim, so it reads as a state and not as a subtitle.
+        let w = p.measure(note, note_size, Weight::Regular) + note_size * 1.6;
+        let h = note_size * 2.1;
+        p.outline(mx - w / 2.0, r.y + r.h * 0.715 - h / 2.0, w, h, h / 2.0, 1.0, alpha(rgb(0xC53F31), 0.33));
+    }
+    p.text_center(note, mx, r.y + r.h * 0.715, note_size, Weight::Regular, alpha(ink, 0.69));
+}
+
+/// Each card's mark, in the cream the plate is not: the dial, a note, a sheet
+/// of the calendar, and the power's own sign.
+fn draw_hub_mark(p: &mut Painter, i: usize, cx: f32, cy: f32, size: f32, c: Color) {
+    match i {
+        0 => {
+            p.ring(cx, cy, size * 0.21, size * 0.29, 0.0, 360.0, c);
+            p.line(cx, cy, cx, cy - size * 0.17, size * 0.06, c);
+            p.line(cx, cy, cx + size * 0.14, cy + size * 0.10, size * 0.06, c);
+        }
+        1 => {
+            p.circle(cx - size * 0.13, cy + size * 0.17, size * 0.11, c);
+            p.line(cx - size * 0.02, cy + size * 0.17, cx - size * 0.02, cy - size * 0.24, size * 0.06, c);
+            p.line(cx - size * 0.02, cy - size * 0.24, cx + size * 0.16, cy - size * 0.12, size * 0.055, c);
+        }
+        2 => {
+            let (w, h) = (size * 0.46, size * 0.40);
+            p.outline(cx - w / 2.0, cy - h / 2.0, w, h, size * 0.07, size * 0.05, c);
+            p.line(cx - w / 2.0, cy - h * 0.16, cx + w / 2.0, cy - h * 0.16, size * 0.05, c);
+            p.circle(cx - w * 0.22, cy + h * 0.20, size * 0.035, c);
+            p.circle(cx + w * 0.22, cy + h * 0.20, size * 0.035, c);
+        }
+        _ => {
+            p.ring(cx, cy + size * 0.02, size * 0.16, size * 0.24, -125.0, 125.0, c);
+            p.line(cx, cy - size * 0.26, cx, cy, size * 0.06, c);
+        }
+    }
+}
+
 fn draw_digit_hints(
     p: &mut Painter,
     keys: &[(&str, String); 2],

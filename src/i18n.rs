@@ -380,24 +380,78 @@ impl Lang {
         }
     }
 
-    pub fn leave_title(self) -> &'static str {
+    /// The hub's cards: the two apps a later version brings, and the quit that
+    /// stands where the leave dialog used to.
+    pub fn hub_choose(self) -> &'static str {
         match self {
-            Lang::En => "Quit?",
-            Lang::Zh => "确认退出？",
+            Lang::En => "Choose an app",
+            Lang::Zh => "选择功能",
         }
     }
 
-    pub fn stay(self) -> &'static str {
+    /// The hub's keys on the glass: A goes in, B shuts it, left and right turn
+    /// the row.
+    pub fn hub_enter(self) -> &'static str {
         match self {
-            Lang::En => "Cancel",
-            Lang::Zh => "取消",
+            Lang::En => "Open",
+            Lang::Zh => "进入",
         }
     }
 
-    pub fn leave(self) -> &'static str {
+    pub fn hub_close(self) -> &'static str {
         match self {
-            Lang::En => "Confirm",
-            Lang::Zh => "确认",
+            Lang::En => "Close",
+            Lang::Zh => "关闭",
         }
     }
+
+    pub fn hub_turn(self) -> &'static str {
+        match self {
+            Lang::En => "Turn",
+            Lang::Zh => "切换",
+        }
+    }
+
+    pub fn hub_music(self) -> &'static str {
+        match self {
+            Lang::En => "Pomodoro music",
+            Lang::Zh => "番茄音乐",
+        }
+    }
+
+    pub fn hub_calendar(self) -> &'static str {
+        match self {
+            Lang::En => "Pomodoro calendar",
+            Lang::Zh => "番茄日历",
+        }
+    }
+
+    pub fn hub_quit(self) -> &'static str {
+        match self {
+            Lang::En => "Quit",
+            Lang::Zh => "退出",
+        }
+    }
+
+    pub fn hub_soon(self) -> &'static str {
+        match self {
+            Lang::En => "Coming soon",
+            Lang::Zh => "敬请期待",
+        }
+    }
+
+    pub fn hub_timer_note(self) -> &'static str {
+        match self {
+            Lang::En => "Focus · short · long",
+            Lang::Zh => "专注 · 短休 · 长休",
+        }
+    }
+
+    pub fn hub_quit_note(self) -> &'static str {
+        match self {
+            Lang::En => "Save today's tomatoes and close",
+            Lang::Zh => "保存今天的番茄并退出",
+        }
+    }
+
 }
