@@ -55,7 +55,12 @@ enum Msg {
     HubEnter,
     /// The quit card's question takes its focus here: false cancels, true quits.
     HubAsk(bool),
+    /// B on the timer's page, while the cards are hidden: the question that
+    /// asks before the app goes, as it did before they were drawn.
+    AskLeave,
     Leave,
+    /// The question's cancel: stay on the timer.
+    Stay,
     OpenLengths,
     OpenWeek,
     /// Turn the fruit half a turn, the way the key pressed points.
@@ -117,6 +122,8 @@ struct Pocket {
     /// The quit card's question is up, and where its focus stands.
     hub_ask: bool,
     hub_ask_quit: bool,
+    /// The question that asks before the app goes stands over the page.
+    confirm_leave: bool,
     /// The four hub keys held a frame ago, in the order A, B, left, right.
     hub_keys: [bool; 4],
     /// Whether the timer wears the night skin.
@@ -374,6 +381,7 @@ impl Pocket {
             hub_shut: false,
             hub_ask: hub_start.is_some() && ask_start,
             hub_ask_quit: true,
+            confirm_leave: false,
             hub_keys: [false; 4],
             night: saved_night,
             break_started: None,
@@ -480,7 +488,7 @@ impl Pocket {
             tilt: self.tilt,
             poke: self.poke_tilt,
             reveal: self.reveal,
-            home_ring: self.home_ring && self.hub.is_none(),
+            home_ring: self.home_ring && self.hub.is_none() && !self.confirm_leave,
             flash: self.flash_now,
         };
         let spot = self.spot.clone();
@@ -934,16 +942,27 @@ impl rayui::App for Pocket {
         let mut colors = ColorScheme::dark();
         colors.background_top = skin.page;
         colors.background_bottom = skin.page;
-        colors.surface = if self.night { rgb(0x2A0C08) } else { rgb(0xC53F32) };
-        colors.surface_variant = skin.page;
+        // The leave card is a card on this page's surface: while the card is
+        // shut the page keeps a red of its own, so the buttons never read
+        // against it. Open, the card wears the tomato red and the buttons turn
+        // over: the focused one a cream pill with red lettering, the other a
+        // deeper red, both reading on the card's own red.
+        colors.surface = if self.confirm_leave {
+            rgb(0xC53F31)
+        } else if self.night {
+            rgb(0x2A0C08)
+        } else {
+            rgb(0xC53F32)
+        };
+        colors.surface_variant = if self.confirm_leave { rgb(0x962D24) } else { skin.page };
         colors.outline = RIM;
         // The hint bar writes in on_surface: red reads on cream and on black.
-        colors.on_surface = skin.ink;
+        colors.on_surface = if self.confirm_leave { rgb(0xFEF4DB) } else { skin.ink };
         colors.on_surface_variant = skin.ink;
         colors.faint = skin.ink;
-        colors.primary = skin.pill;
+        colors.primary = if self.confirm_leave { LETTERED_PILL } else { skin.pill };
         colors.primary_bright = rgb(0xFFFFFF);
-        colors.on_primary = skin.pill_ink;
+        colors.on_primary = if self.confirm_leave { rgb(0xC53F31) } else { skin.pill_ink };
         colors.success = skin.ink;
         // The framework draws the hint bar, the focus ring and the capsules' own
         // lettering in these colours: the greeting takes their alpha with it, so
@@ -972,6 +991,12 @@ impl rayui::App for Pocket {
         // The capsules' lettering, as the mocks set it.
         theme.typography.label =
             TextStyle::new(BUTTON_TEXT * viewport().0 / 1024.0, Weight::Regular);
+        // The leave card keeps its question in the card's content, centred and
+        // at the buttons' size, so the title line it leaves empty shrinks away
+        // rather than holding a band of blank card above the question.
+        if self.confirm_leave {
+            theme.typography.title = TextStyle::new(1.0, Weight::Regular);
+        }
         theme
     }
 
@@ -1060,7 +1085,10 @@ impl rayui::App for Pocket {
             Screen::Week => self.week_page(),
         };
         let back = match self.screen {
-            Screen::Timer => Msg::OpenHub,
+            // The row of cards is hidden for now: B asks before the app goes, as
+            // it did before they were drawn. `HUB_SHOWN` brings them back.
+            Screen::Timer if HUB_SHOWN => Msg::OpenHub,
+            Screen::Timer => Msg::AskLeave,
             _ => Msg::BackToTimer,
         };
         let title = match self.screen {
@@ -1084,7 +1112,12 @@ impl rayui::App for Pocket {
         if self.tune_gate && self.tuning && self.hub.is_none() && self.screen == Screen::Timer {
             page = page.overlay(Some(self.tune_side(viewport().0 / 1024.0)));
         }
-        if self.screen == Screen::Timer && !self.timer.running && self.hub.is_none() && !self.tuning {
+        if self.screen == Screen::Timer
+            && !self.timer.running
+            && self.hub.is_none()
+            && !self.confirm_leave
+            && !self.tuning
+        {
             // The arrows are the digit keys now, and the framework has one word
             // for its whole Adjust pair: the two are lettered on the bar here, in
             // the bar's own size, pills and colours.
@@ -1109,7 +1142,25 @@ impl rayui::App for Pocket {
                 custom(move |p, _r, _s| draw_digit_hints(p, &keys, &words, ink, paper)).fill(),
             ));
         }
-        if self.hub.is_some() && self.screen == Screen::Timer {
+        if self.confirm_leave && self.screen == Screen::Timer {
+            page.overlay(Some(
+                // The question sits in the card's middle at the buttons' own
+                // size. The first action takes the focus and the primary style,
+                // and the row shows it last: confirm on the right, cancel on the
+                // left, both in the dialog's own styles.
+                dialog("", "")
+                    .content(
+                        text(lang.leave_title())
+                            .style(Type::Label)
+                            .text_align(Align::Center)
+                            .fill_width(),
+                    )
+                    .action(lang.leave(), Msg::Leave)
+                    .action(lang.stay(), Msg::Stay)
+                    .on_back(Msg::Stay)
+                    .into(),
+            ))
+        } else if self.hub.is_some() && self.screen == Screen::Timer {
             page.overlay(Some(self.hub_layer()))
         } else {
             page
@@ -1228,6 +1279,17 @@ impl rayui::App for Pocket {
                     self.hub_ask_quit = quit;
                 }
             }
+            // B on the timer's page asks before the app goes, as it did before
+            // the cards were drawn. While the settings sheet is being tuned, B
+            // backs out of that instead.
+            Msg::AskLeave => {
+                if self.tuning {
+                    self.tuning = false;
+                } else {
+                    self.confirm_leave = true;
+                }
+            }
+            Msg::Stay => self.confirm_leave = false,
             Msg::TuneStep(i, d) => {
                 self.tune.step(i, d);
                 self.sway = Some(cx.now);
@@ -1249,10 +1311,12 @@ impl rayui::App for Pocket {
             }
             Msg::OpenLengths => {
                 self.hub = None;
+                self.confirm_leave = false;
                 self.screen = Screen::Lengths;
             }
             Msg::OpenWeek => {
                 self.hub = None;
+                self.confirm_leave = false;
                 self.screen = Screen::Week;
             }
             // A press sends the fruit half a turn the way it was pressed: left
@@ -1268,6 +1332,7 @@ impl rayui::App for Pocket {
                     self.sheet_key = None;
                 } else {
                     self.hub = None;
+                    self.confirm_leave = false;
                     self.screen = Screen::Timer;
                     self.visits += 1;
                     self.sway = Some(cx.now);
@@ -1446,7 +1511,10 @@ impl rayui::App for Pocket {
         // arrows keep the pad's held repeats. The stick, not the arrows, turns
         // the fruit: a push sends it half a turn and another follows while the
         // stick stays out, until it comes back to the middle.
-        let home = self.screen == Screen::Timer && self.hub.is_none() && !self.tuning;
+        let home = self.screen == Screen::Timer
+            && self.hub.is_none()
+            && !self.confirm_leave
+            && !self.tuning;
         self.turn = if home { [held[0] || stick < 0, held[1] || stick > 0] } else { [false, false] };
         if home {
             if held[6] && !self.keys[6] {
@@ -1638,7 +1706,11 @@ impl rayui::App for Pocket {
         // so a pad put down leaves the page ready to start or pause. The spot the
         // page's painter recorded says where the focus is; a fresh page, another
         // screen and the leave card all count as home.
-        let spot = if self.screen == Screen::Timer && self.hub.is_none() { self.spot.get() } else { -1 };
+        let spot = if self.screen == Screen::Timer && self.hub.is_none() && !self.confirm_leave {
+            self.spot.get()
+        } else {
+            -1
+        };
         if spot < 0 {
             self.parked = None;
         } else {
@@ -1707,6 +1779,7 @@ impl rayui::App for Pocket {
         if self.screen != Screen::Timer && right_clicked() {
             self.screen = Screen::Timer;
             self.hub = None;
+            self.confirm_leave = false;
             self.sway = Some(cx.now);
             changed = true;
         }
@@ -1796,6 +1869,9 @@ const DAY: Skin = Skin {
 /// The capsules' rims and outlined lettering: the red at two strengths — the
 /// ring a 2 px line at 30%, the words inside at 50%.
 const RIM: Color = rgba(0xC53F31, 0x80);
+/// The cream the leave card's focused button is lettered on, at the mocks' own
+/// paper colour.
+const LETTERED_PILL: Color = rgb(0xFEF4DA);
 
 /// The settings sheet's grey, and the sheet as the design sets it at 1024: the
 /// rows 79 apart, the column's rules 29 and 26 in from the body's edges, the
@@ -2539,6 +2615,10 @@ fn flash_at(since: f32) -> f32 {
 /// round, then twenty-eight clear of the next word. Taking the same step here
 /// leaves the arrows' gap from the words the framework drew the same as the gap
 /// between those words, which is what the mocks draw.
+/// Whether B opens the row of cards. It stands shut for now: B asks before the
+/// app goes, as it did before the cards were drawn, and the row keeps its code
+/// here for the day the pages behind the other three cards are ready.
+const HUB_SHOWN: bool = false;
 /// How many cards the hub's row holds: the timer, the music and the calendar a
 /// later version brings, and the quit.
 const HUB_CARDS: usize = 4;

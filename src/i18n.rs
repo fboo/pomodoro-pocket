@@ -447,4 +447,26 @@ impl Lang {
             Lang::Zh => "取消",
         }
     }
+
+    /// The leave card's question, and the two answers under it.
+    pub fn leave_title(self) -> &'static str {
+        match self {
+            Lang::En => "Quit?",
+            Lang::Zh => "确认退出？",
+        }
+    }
+
+    pub fn stay(self) -> &'static str {
+        match self {
+            Lang::En => "Cancel",
+            Lang::Zh => "取消",
+        }
+    }
+
+    pub fn leave(self) -> &'static str {
+        match self {
+            Lang::En => "Confirm",
+            Lang::Zh => "确认",
+        }
+    }
 }
