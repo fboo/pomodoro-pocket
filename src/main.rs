@@ -222,8 +222,13 @@ struct Pocket {
     /// What the last save said, shown under the sheet's buttons.
     tune_note: Option<String>,
     /// A reader of the pad's own buttons. L3, X, Y and the arrows are not page
-    /// keys: the page binds none of them, so the hint bar never names them.
+    /// keys: the pages bind none of them, so the hint bar only ever carries X's
+    /// word, and its press is read here.
     pad: Option<rayui::platform::input::Controls>,
+    /// Whether the mapping `pad` reads by has X and Y crossed for an Xbox pad,
+    /// as [`xpad_xy_quirk`] decides it: `None` until a pad has been read.
+    #[cfg_attr(not(any(feature = "gizlet-os", test)), allow(dead_code))]
+    pad_quirk: Option<bool>,
     /// The pad's own buttons held a frame ago, in the order left, right, X, Y,
     /// L3, select, start, so a press acts once.
     keys: [bool; 7],
@@ -362,6 +367,7 @@ impl Pocket {
             flash_now: 0.0,
             power: Lease::new(),
             pad: Some(rayui::platform::input::Controls::new(false)),
+            pad_quirk: None,
             keys: [false; 7],
             nudge_held: [0.0; 2],
             nudge_next: [0.0; 2],
@@ -429,6 +435,38 @@ impl Pocket {
         self.saved.cycle = self.timer.cycle;
         self.saved.record_today();
         let _ = store::save(&self.saved);
+    }
+
+    /// Gizlet OS hands every app one pad, and it is an Xbox pad on the wire:
+    /// `inputd` writes `BTN_NORTH` (0x133) for the button the shell prints X and
+    /// `BTN_WEST` (0x134) for the one it prints Y, as Linux's `xpad` does, while
+    /// device-input names those two codes by compass position, north and west.
+    /// On such a pad Gizlet's X and Y stand one button apart, so the mapping is
+    /// turned to read them from each other's place — the same correction Gizlet
+    /// OS's own `has_xpad_xy_quirk` makes for the pads it reads itself. It
+    /// reaches what this app reads itself and no page key: the runtime keeps a
+    /// `Controls` of its own, so a press the framework binds from the player's
+    /// mapping untouched — see the sheet's X, which `tick` reads off this pad.
+    /// A desktop pad is left alone: raylib names its buttons, and the handheld
+    /// build is the one that meets this pad, so the check runs only there.
+    fn settle_pad_quirk(&mut self, name: Option<&str>) {
+        #[cfg(not(feature = "gizlet-os"))]
+        let _ = name;
+        #[cfg(feature = "gizlet-os")]
+        {
+            let want = name.is_some_and(xpad_xy_quirk);
+            if self.pad_quirk == Some(want) {
+                return;
+            }
+            self.pad_quirk = Some(want);
+            let mut controls = rayui::platform::input::Controls::new(false);
+            if want {
+                let mut config = controls.config().clone();
+                swap_face_buttons(&mut config.gamepad);
+                controls = rayui::platform::input::Controls::with_config(config);
+            }
+            self.pad = Some(controls);
+        }
     }
 
     /// The week on the statistics page, Sunday first, each day with the sets it
@@ -650,7 +688,9 @@ impl Pocket {
         .fill_width()
         .on_adjust(move |d| Msg::Adjust(field, d))
         .on_press(Msg::Step(field))
-        .on_secondary(Msg::Defaults, lang.defaults())
+        // The word only: X's press is read off the pad in `tick`, since the
+        // framework's own press comes from a mapping this app does not correct.
+        .on_secondary(Msg::Hint, lang.defaults())
         .on_menu(Msg::BackToTimer, lang.done())
     }
 
@@ -671,7 +711,7 @@ impl Pocket {
         .fill_width()
         .on_press(Msg::Adjust(field, 1))
         .on_adjust(move |d| Msg::Adjust(field, d))
-        .on_secondary(Msg::Defaults, lang.defaults())
+        .on_secondary(Msg::Hint, lang.defaults())
         .on_menu(Msg::BackToTimer, lang.done())
     }
 
@@ -698,7 +738,7 @@ impl Pocket {
         .height(Size::Fixed((SHEET_PILL_H + SHEET_NOTES) * u))
         .fill_width()
         .on_press(Msg::Defaults)
-        .on_secondary(Msg::Defaults, lang.defaults())
+        .on_secondary(Msg::Hint, lang.defaults())
         .on_menu(Msg::BackToTimer, lang.done())
     }
 
@@ -1426,8 +1466,10 @@ impl rayui::App for Pocket {
         let mut hub_held = self.hub_keys;
         let mut stick = 0i8;
         let mut fresh = 0u32;
+        let mut pad_name = None;
         if let Some(pad) = self.pad.as_mut() {
             let raw = pad.read_raw(cx.now);
+            pad_name = raw.pad.name.clone();
             let mut all = raw.pad;
             all.merge(&raw.keys);
             // The keys' clicks come off the same read: every button that went
@@ -1460,6 +1502,7 @@ impl rayui::App for Pocket {
             let lx = all.axes[0];
             stick = if lx < -STICK { -1 } else if lx > STICK { 1 } else { 0 };
         }
+        self.settle_pad_quirk(pad_name.as_deref());
         if fresh != 0 && self.timer.settings.key_sound {
             self.chime.click();
         }
@@ -1550,6 +1593,14 @@ impl rayui::App for Pocket {
             }
         } else {
             self.nudge_held = [0.0; 2];
+        }
+        // X on the settings sheet, off the same read the home page's X comes
+        // from. The rows put the word "恢复默认" on the hint bar but bind no press
+        // of their own: the framework reads the player's mapping untouched, and
+        // Gizlet OS's pad has X and Y crossed on it (see `settle_pad_quirk`), so
+        // a press bound there would answer the wrong button.
+        if self.screen == Screen::Lengths && held[2] && !self.keys[2] {
+            self.update(Msg::Defaults, cx);
         }
         // The stick turns the fruit, and nothing else does. A push sends it on
         // half a turn with its own kick and buzz; held out, the stick keeps
@@ -3785,6 +3836,22 @@ fn main() {
     rayui::run(Pocket::new());
 }
 
+/// Whether `name` is one of the Xbox pads whose X and Y cross. Gizlet OS's own
+/// `has_xpad_xy_quirk` decides it by the bus and the vendor first, then by these
+/// three names; an app is given the name alone, so it keeps the name's half.
+#[cfg_attr(not(any(feature = "gizlet-os", test)), allow(dead_code))]
+fn xpad_xy_quirk(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("x-box") || lower.contains("xbox 360") || lower.contains("xbox one")
+}
+
+/// Reads X and Y from each other's place in a mapping's `gamepad` table, which
+/// lists positions per Gizlet button in [`Button::ALL`]'s order.
+#[cfg_attr(not(any(feature = "gizlet-os", test)), allow(dead_code))]
+fn swap_face_buttons(gamepad: &mut [Vec<usize>]) {
+    gamepad.swap(Button::X as usize, Button::Y as usize);
+}
+
 fn parse_phase(name: &str) -> Option<Phase> {
     match name {
         "focus" => Some(Phase::Focus),
@@ -3831,5 +3898,30 @@ mod tests {
         assert_eq!(arrow_step(804.0, arrows), -1, "on its far edge");
         assert_eq!(arrow_step(870.0, arrows), 1, "on the number itself");
         assert_eq!(arrow_step(938.0, arrows), 1, "on the right arrow");
+    }
+
+    #[test]
+    fn the_os_pad_is_the_one_whose_x_and_y_cross() {
+        assert!(xpad_xy_quirk("Microsoft X-Box 360 pad"), "the pad Gizlet OS hands every app");
+        assert!(xpad_xy_quirk("Xbox 360 Controller"), "by its other name");
+        assert!(xpad_xy_quirk("Xbox One S Controller"), "and its later one");
+        assert!(!xpad_xy_quirk("r36s_Gamepad"), "the handheld's own pad names no Xbox");
+        assert!(!xpad_xy_quirk("GamepadX"), "nor does raylib's on a desktop");
+    }
+
+    #[test]
+    fn the_quirk_reads_x_and_y_from_each_others_place() {
+        // Position indexes as the table holds them: 3 is north, 2 is west, and
+        // every other button keeps its own.
+        let mut gamepad = vec![Vec::new(); Button::ALL.len()];
+        gamepad[Button::X as usize] = vec![3];
+        gamepad[Button::Y as usize] = vec![2];
+        gamepad[Button::A as usize] = vec![0];
+        gamepad[Button::B as usize] = vec![1];
+        swap_face_buttons(&mut gamepad);
+        assert_eq!(gamepad[Button::X as usize], vec![2], "X now the west one");
+        assert_eq!(gamepad[Button::Y as usize], vec![3], "Y now the north one");
+        assert_eq!(gamepad[Button::A as usize], vec![0], "A stays south");
+        assert_eq!(gamepad[Button::B as usize], vec![1], "B stays east");
     }
 }
