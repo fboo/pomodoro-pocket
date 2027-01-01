@@ -115,8 +115,11 @@ pub fn load() -> Saved {
     let text = fs::read_to_string(dir().join(FILE)).unwrap_or_default();
     let mut saved = parse(&text, day.clone());
     if saved.day != day {
+        // A new day starts from nothing, the sets as well as the sessions:
+        // carrying yesterday's sets over would chart them again on today.
         saved.day = day;
         saved.today = 0;
+        saved.sets = 0;
     }
     saved.record_today();
     saved
@@ -369,6 +372,29 @@ mod tests {
         ];
         save(&saved).unwrap();
         assert_eq!(load(), saved);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_day_does_not_inherit_the_sets_of_the_last_one() {
+        let _guard = SAVE_DIR_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("newday");
+        let today = today_key();
+        let yesterday = add_days(&today, -1);
+        fs::write(
+            dir.join(FILE),
+            format!(
+                "v2\nday {yesterday}\ntoday 5\nsets 3\nrounds 4\nhist {yesterday} 5 3\n"
+            ),
+        )
+        .unwrap();
+        let saved = load();
+        assert_eq!(saved.day, today, "the save moves to today");
+        assert_eq!((saved.today, saved.sets), (0, 0), "today starts with nothing done");
+        let day = saved.history.iter().find(|day| day.key == today).unwrap();
+        assert_eq!((day.focus, day.sets), (0, 0), "and today's chart starts empty");
+        let before = saved.history.iter().find(|day| day.key == yesterday).unwrap();
+        assert_eq!((before.focus, before.sets), (5, 3), "yesterday keeps its own count");
         fs::remove_dir_all(&dir).unwrap();
     }
 
